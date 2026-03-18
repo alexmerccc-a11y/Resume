@@ -382,7 +382,6 @@ public class ResumeScoringService {
         }
 
         Files.createDirectories(getOutputDir());
-        Files.createDirectories(getResumeDir());
         ScoringConfig config = loadConfig(getConfigPath());
         JobRequirements jobRequirements = extractJobRequirements(jdPreset.getJdText(), config);
 
@@ -402,14 +401,12 @@ public class ResumeScoringService {
             }
             processedCount++;
 
-            Path savedFile = saveUploadedPdf(originalFileName, resumeFile.getBytes());
-            String storedFileName = savedFile.getFileName().toString();
+            String storedFileName = generateStoredFileName(originalFileName);
             String displayFileName = normalizeOriginalFilename(originalFileName);
             try {
-                PdfTextBundle textBundle = extractTextFromPdf(savedFile);
+                PdfTextBundle textBundle = extractTextFromPdf(resumeFile.getBytes());
                 ResumeScoreBundle bundle = scoreResume(textBundle.rawText(), textBundle.normalizedText(), config, jobRequirements);
                 persistResumeAnalysis(
-                        savedFile,
                         storedFileName,
                         displayFileName,
                         textBundle,
@@ -507,8 +504,15 @@ public class ResumeScoringService {
         }
     }
 
+    private PdfTextBundle extractTextFromPdf(byte[] pdfBytes) throws IOException {
+        try (PDDocument document = PDDocument.load(pdfBytes)) {
+            PDFTextStripper stripper = new PDFTextStripper();
+            String rawText = stripper.getText(document);
+            return new PdfTextBundle(normalizeMultilineText(rawText), normalizeText(rawText));
+        }
+    }
+
     private void persistResumeAnalysis(
-            Path pdfFile,
             String storedFileName,
             String displayFileName,
             PdfTextBundle textBundle,
@@ -2625,6 +2629,16 @@ public class ResumeScoringService {
 
     public String readJdTextFromFile(Path path) throws IOException {
         return Files.readString(path, StandardCharsets.UTF_8).trim();
+    }
+
+    private String generateStoredFileName(String originalFilename) {
+        String displayName = normalizeOriginalFilename(originalFilename);
+        String baseName = StringUtils.hasText(displayName) ? displayName : "resume.pdf";
+        String cleanName = baseName.replaceAll("[^A-Za-z0-9\\u4e00-\\u9fff._-]", "_");
+        int dotIndex = cleanName.lastIndexOf('.');
+        String prefix = dotIndex > 0 ? cleanName.substring(0, dotIndex) : cleanName;
+        String extension = dotIndex > 0 ? cleanName.substring(dotIndex) : ".pdf";
+        return prefix + "_" + Integer.toHexString((prefix + System.nanoTime()).hashCode()) + extension;
     }
 
     public Path saveUploadedPdf(String originalFilename, byte[] bytes) throws IOException {
