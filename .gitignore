@@ -1,0 +1,12 @@
+target/
+frontend/node_modules/
+frontend/dist/
+logs/
+__pycache__/
+resumes/*.pdf
+resumes/.resume-display-names.json
+outputs/*.csv
+outputs/*.json
+.backend.pid
+backend.log
+backend.err

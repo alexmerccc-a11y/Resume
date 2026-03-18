@@ -1,0 +1,45 @@
+{
+  "dimensions": [
+    {
+      "name": "education",
+      "weight": 20,
+      "degree_keywords": ["bachelor", "master", "phd", "associate", "本科", "学士", "硕士", "博士", "大专", "专科", "university", "college"]
+    },
+    {
+      "name": "experience",
+      "weight": 24,
+      "target_years": 3
+    },
+    {
+      "name": "skills",
+      "weight": 18,
+      "keywords": ["python", "java", "sql", "excel", "power bi", "tableau", "machine learning", "data analysis", "aws", "docker", "git"]
+    },
+    {
+      "name": "projects",
+      "weight": 14,
+      "keywords": ["api", "dashboard", "automation", "etl", "web", "system", "deployment", "model"]
+    },
+    {
+      "name": "certifications",
+      "weight": 4,
+      "keywords": ["pmp", "aws", "azure", "cfa", "cpa", "软考", "教师资格证"]
+    },
+    {
+      "name": "achievements",
+      "weight": 8,
+      "keywords": ["award", "winner", "scholarship", "patent", "publication", "一等奖", "竞赛", "专利", "论文"]
+    },
+    {
+      "name": "completeness",
+      "weight": 7
+    }
+  ],
+  "job_match": {
+    "weight": 20
+  },
+  "llm_scoring": {
+    "enabled": true,
+    "weight": 45
+  }
+}

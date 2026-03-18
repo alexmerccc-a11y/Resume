@@ -1,0 +1,65 @@
+spring:
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 40MB
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/resume_scoring?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+    username: root
+    password: 123456
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+      schema-locations: classpath:sql/resume_schema.sql
+
+debug: false
+
+server:
+  port: 18080
+
+app:
+  resume-dir: resumes
+  output-dir: outputs
+  config-path: config/scoring_config.json
+  school-ranking-path: 中国高校排名榜单_2025软科_整理版.txt
+  cli: false
+  jd-file: ""
+  jd-text: ""
+
+auth:
+  jwt-secret: ${RESUME_JWT_SECRET:resume-screening-jwt-secret-please-change-2026}
+  token-expire-hours: ${RESUME_TOKEN_EXPIRE_HOURS:12}
+
+spark:
+  endpoint: ${SPARK_ENDPOINT:https://spark-api-open.xf-yun.com/v2/chat/completions}
+  model: ${SPARK_MODEL:lite}
+  app-id: ${SPARK_APP_ID:}
+  api-key: ${SPARK_API_KEY:}
+  api-secret: ${SPARK_API_SECRET:}
+  api-password: ${SPARK_API_PASSWORD:}
+  temperature: ${SPARK_TEMPERATURE:0.1}
+  max-tokens: ${SPARK_MAX_TOKENS:4096}
+  timeout-seconds: ${SPARK_TIMEOUT_SECONDS:60}
+
+logging:
+  file:
+    name: logs/resume-scoring.log
+  level:
+    root: INFO
+    com.alex.resume: INFO
+    org.springframework: WARN
+    org.springframework.web: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB
+      max-history: 14
+      total-size-cap: 200MB
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
