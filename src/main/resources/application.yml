@@ -32,6 +32,9 @@ auth:
   jwt-secret: ${RESUME_JWT_SECRET:resume-screening-jwt-secret-please-change-2026}
   token-expire-hours: ${RESUME_TOKEN_EXPIRE_HOURS:12}
 
+llm:
+  provider: volcengine
+
 spark:
   endpoint: ${SPARK_ENDPOINT:https://spark-api-open.xf-yun.com/v2/chat/completions}
   model: ${SPARK_MODEL:lite}
@@ -42,6 +45,14 @@ spark:
   temperature: ${SPARK_TEMPERATURE:0.1}
   max-tokens: ${SPARK_MAX_TOKENS:4096}
   timeout-seconds: ${SPARK_TIMEOUT_SECONDS:60}
+
+volcengine:
+  endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
+  model: doubao-1-5-pro-32k-250115
+  api-key: e6e42483-7397-4a94-9a8f-82392c2ff0fc
+  temperature: 0.1
+  max-tokens: 4096
+  timeout-seconds: 60
 
 logging:
   file:

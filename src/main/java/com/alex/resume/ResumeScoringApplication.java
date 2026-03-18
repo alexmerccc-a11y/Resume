@@ -2,13 +2,21 @@ package com.alex.resume;
 
 import com.alex.resume.config.AppProperties;
 import com.alex.resume.config.AuthProperties;
+import com.alex.resume.config.LlmProperties;
 import com.alex.resume.config.SparkProperties;
+import com.alex.resume.config.VolcengineProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 @SpringBootApplication
-@EnableConfigurationProperties({AppProperties.class, SparkProperties.class, AuthProperties.class})
+@EnableConfigurationProperties({
+        AppProperties.class,
+        SparkProperties.class,
+        VolcengineProperties.class,
+        LlmProperties.class,
+        AuthProperties.class
+})
 public class ResumeScoringApplication {
 
     public static void main(String[] args) {

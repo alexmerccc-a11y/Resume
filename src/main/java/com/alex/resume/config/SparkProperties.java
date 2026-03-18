@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class SparkProperties {
 
     private String endpoint = "https://spark-api-open.xf-yun.com/v2/chat/completions";
-    private String model = "x1";
+    private String model = "lite";
     private String appId;
     private String apiKey;
     private String apiSecret;

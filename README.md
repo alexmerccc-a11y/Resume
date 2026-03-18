@@ -228,3 +228,32 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:18080
 - 当前版本适合做简历初筛、排序、面试前准备和人工复核前的预评估。
 - 大模型评分会提升语义理解能力，但仍建议结合人工判断使用。
 - 如果后续你还要继续升级，可以在当前后端上增加多模型切换、流式返回、面试记录沉淀和面试评分回写等功能。
+
+## 火山引擎接入说明
+
+当前版本已经支持两种大模型提供商：
+
+- `spark`：讯飞星火
+- `volcengine`：火山引擎方舟 OpenAI 兼容接口
+
+切换规则：
+
+- 如果显式配置了 `LLM_PROVIDER`，就按这个值走
+- 如果没有配置 `LLM_PROVIDER`，但配置了 `VOLCENGINE_API_KEY` 和 `VOLCENGINE_MODEL`，系统会自动走火山引擎
+- 否则继续走星火
+
+推荐的火山引擎环境变量：
+
+```powershell
+$env:LLM_PROVIDER="volcengine"
+$env:VOLCENGINE_API_KEY="你的火山 API Key"
+$env:VOLCENGINE_MODEL="你的方舟接入点ID或模型标识"
+$env:VOLCENGINE_ENDPOINT="https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+mvn spring-boot:run
+```
+
+说明：
+
+- `VOLCENGINE_API_KEY` 一般就是类似 UUID 的字符串
+- `VOLCENGINE_MODEL` 不是 API Key，需要单独填写火山方舟里的接入点 ID 或模型标识
+- 后端日志里会打印 `provider / model / endpoint`，可以直接看是否已经切到火山
