@@ -297,7 +297,6 @@ public class ResumeScoringService {
                 PdfTextBundle textBundle = extractTextFromPdf(pdfFile);
                 ResumeScoreBundle bundle = scoreResume(textBundle.rawText(), textBundle.normalizedText(), config, jobRequirements);
                 persistResumeAnalysis(
-                        pdfFile,
                         storedFileName,
                         displayFileName,
                         textBundle,
