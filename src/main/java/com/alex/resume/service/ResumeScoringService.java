@@ -19,11 +19,14 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -256,24 +259,24 @@ public class ResumeScoringService {
     }
 
     public ScoringConfig getScoringConfig() throws IOException {
-        return loadConfig(getConfigPath());
+        return loadScoringConfig();
     }
 
     public ScoringConfig saveScoringConfig(ScoringConfig scoringConfig) throws IOException {
         validateScoringConfig(scoringConfig);
+        Path configPath = getConfigPath();
+        if (configPath.getParent() != null) {
+            Files.createDirectories(configPath.getParent());
+        }
         configObjectMapper.writerWithDefaultPrettyPrinter().writeValue(getConfigPath().toFile(), scoringConfig);
         return scoringConfig;
     }
 
     public ScoringBundle scoreResumes(Path resumeDir, Path outputDir, String jdText) throws IOException {
-        if (!Files.exists(getConfigPath())) {
-            throw new IOException("评分配置文件不存在：" + getConfigPath());
-        }
-
         Files.createDirectories(outputDir);
         Files.createDirectories(resumeDir);
 
-        ScoringConfig config = loadConfig(getConfigPath());
+        ScoringConfig config = loadScoringConfig();
         JobRequirements jobRequirements = StringUtils.hasText(jdText) ? extractJobRequirements(jdText, config) : null;
         List<Path> pdfFiles = listPdfFiles(resumeDir);
         Map<String, String> displayNameMap = loadDisplayNameMap(resumeDir);
@@ -384,7 +387,7 @@ public class ResumeScoringService {
         }
 
         Files.createDirectories(getOutputDir());
-        ScoringConfig config = loadConfig(getConfigPath());
+        ScoringConfig config = loadScoringConfig();
         JobRequirements jobRequirements = extractJobRequirements(jdPreset.getJdText(), config);
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -466,6 +469,32 @@ public class ResumeScoringService {
 
     private ScoringConfig loadConfig(Path configPath) throws IOException {
         return configObjectMapper.readValue(Files.newBufferedReader(configPath, StandardCharsets.UTF_8), ScoringConfig.class);
+    }
+
+    private ScoringConfig loadScoringConfig() throws IOException {
+        Path configPath = getConfigPath();
+        if (Files.exists(configPath)) {
+            return loadConfig(configPath);
+        }
+        return loadBundledConfig();
+    }
+
+    private ScoringConfig loadBundledConfig() throws IOException {
+        ClassPathResource resource = new ClassPathResource("scoring_config.json");
+        if (!resource.exists()) {
+            throw new IOException("评分配置文件不存在：" + getConfigPath() + "，且 classpath:scoring_config.json 也不存在");
+        }
+        InputStream inputStream = resource.getInputStream();
+        try {
+            InputStreamReader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
+            try {
+                return configObjectMapper.readValue(reader, ScoringConfig.class);
+            } finally {
+                reader.close();
+            }
+        } finally {
+            inputStream.close();
+        }
     }
 
     private void validateScoringConfig(ScoringConfig scoringConfig) {
