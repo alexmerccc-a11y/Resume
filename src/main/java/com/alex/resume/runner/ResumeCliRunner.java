@@ -15,6 +15,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 
 @Component
 @Order(1)
@@ -43,7 +44,7 @@ public class ResumeCliRunner implements ApplicationRunner {
 
         String jdText = resolveJdText();
         try {
-            log.info("CLI 模式启动评分。jdProvided={}, jdLength={}", jdText != null && !jdText.isBlank(), jdText == null ? 0 : jdText.length());
+            log.info("CLI 模式启动评分。jdProvided={}, jdLength={}", jdText != null && StringUtils.hasText(jdText), jdText == null ? 0 : jdText.length());
             ScoringBundle bundle = resumeScoringService.scoreWithDefaults(jdText);
             log.info("CLI 模式评分完成。resultCount={}", bundle.rows().size());
             Object enabled = ((java.util.Map<?, ?>) bundle.details().get("岗位信息")).get("是否启用 JD 定制评分");
@@ -64,7 +65,7 @@ public class ResumeCliRunner implements ApplicationRunner {
             return appProperties.getJdText().trim();
         }
         if (StringUtils.hasText(appProperties.getJdFile())) {
-            return resumeScoringService.readJdTextFromFile(Path.of(appProperties.getJdFile()));
+            return resumeScoringService.readJdTextFromFile(Paths.get(appProperties.getJdFile()));
         }
         return "";
     }

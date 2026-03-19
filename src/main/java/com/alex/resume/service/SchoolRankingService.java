@@ -1,17 +1,21 @@
 package com.alex.resume.service;
 
 import com.alex.resume.config.AppProperties;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+
+import javax.annotation.PostConstruct;
 
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +29,7 @@ public class SchoolRankingService {
     private static final Pattern RANKING_LINE_PATTERN = Pattern.compile("^(\\d+)\\s+(.+?)\\s+\\S+$");
 
     private final AppProperties appProperties;
-    private volatile Map<String, Integer> rankings = Map.of();
+    private volatile Map<String, Integer> rankings = Collections.emptyMap();
 
     public SchoolRankingService(AppProperties appProperties) {
         this.appProperties = appProperties;
@@ -56,16 +60,16 @@ public class SchoolRankingService {
         String configuredPath = appProperties.getSchoolRankingPath();
         if (!StringUtils.hasText(configuredPath)) {
             log.info("未配置高校排名文件路径，跳过学校排名加载。");
-            return Map.of();
+            return Collections.emptyMap();
         }
 
-        Path path = Path.of(configuredPath);
+        Path path = Paths.get(configuredPath);
         if (!Files.exists(path)) {
             log.warn("高校排名文件不存在，path={}", path.toAbsolutePath());
-            return Map.of();
+            return Collections.emptyMap();
         }
 
-        for (Charset charset : List.of(StandardCharsets.UTF_8, Charset.forName("GB18030"))) {
+        for (Charset charset : Arrays.asList(StandardCharsets.UTF_8, Charset.forName("GB18030"))) {
             try {
                 Map<String, Integer> parsed = parseLines(Files.readAllLines(path, charset));
                 if (!parsed.isEmpty()) {
@@ -78,7 +82,7 @@ public class SchoolRankingService {
         }
 
         log.warn("高校排名文件解析结果为空，path={}", path.toAbsolutePath());
-        return Map.of();
+        return Collections.emptyMap();
     }
 
     private Map<String, Integer> parseLines(List<String> lines) {

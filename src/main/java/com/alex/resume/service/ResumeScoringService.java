@@ -27,10 +27,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -47,38 +50,38 @@ import java.util.stream.Stream;
 public class ResumeScoringService {
 
     private static final Logger log = LoggerFactory.getLogger(ResumeScoringService.class);
-    private static final Map<String, List<String>> SECTION_ALIASES = Map.of(
-            "education", List.of("education", "academic", "学历", "教育背景", "教育经历"),
-            "experience", List.of("experience", "employment", "work history", "实习经历", "工作经历", "项目经历"),
-            "projects", List.of("projects", "project", "项目经历", "项目经验"),
-            "skills", List.of("skills", "technical skills", "专业技能", "技能", "技术栈"),
-            "certifications", List.of("certifications", "certificates", "证书", "认证"),
-            "achievements", List.of("achievements", "awards", "honors", "获奖", "荣誉", "成果")
+    private static final Map<String, List<String>> SECTION_ALIASES = linkedMapOf(
+            "education", listOf("education", "academic", "学历", "教育背景", "教育经历"),
+            "experience", listOf("experience", "employment", "work history", "实习经历", "工作经历", "项目经历"),
+            "projects", listOf("projects", "project", "项目经历", "项目经验"),
+            "skills", listOf("skills", "technical skills", "专业技能", "技能", "技术栈"),
+            "certifications", listOf("certifications", "certificates", "证书", "认证"),
+            "achievements", listOf("achievements", "awards", "honors", "获奖", "荣誉", "成果")
     );
-    private static final Map<String, List<String>> DETAIL_SECTION_ALIASES = Map.of(
-            "education", List.of("教育背景", "教育经历", "学历", "education", "academic"),
-            "experience", List.of("工作经历", "实习经历", "experience", "employment", "work history"),
-            "projects", List.of("项目经历", "项目经验", "projects", "project"),
-            "skills", List.of("专业技能", "技能", "技术栈", "technical skills", "skills"),
-            "certifications", List.of("证书", "认证", "certifications", "certificates"),
-            "achievements", List.of("成果", "获奖", "荣誉", "achievements", "awards", "honors")
+    private static final Map<String, List<String>> DETAIL_SECTION_ALIASES = linkedMapOf(
+            "education", listOf("教育背景", "教育经历", "学历", "education", "academic"),
+            "experience", listOf("工作经历", "实习经历", "experience", "employment", "work history"),
+            "projects", listOf("项目经历", "项目经验", "projects", "project"),
+            "skills", listOf("专业技能", "技能", "技术栈", "technical skills", "skills"),
+            "certifications", listOf("证书", "认证", "certifications", "certificates"),
+            "achievements", listOf("成果", "获奖", "荣誉", "achievements", "awards", "honors")
     );
 
-    private static final Map<String, Pattern> CONTACT_PATTERNS = Map.of(
+    private static final Map<String, Pattern> CONTACT_PATTERNS = linkedMapOf(
             "email", Pattern.compile("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", Pattern.CASE_INSENSITIVE),
             "phone", Pattern.compile("(\\+?\\d[\\d\\s\\-()]{7,}\\d)"),
             "linkedin", Pattern.compile("linkedin\\.com", Pattern.CASE_INSENSITIVE),
             "github", Pattern.compile("github\\.com", Pattern.CASE_INSENSITIVE)
     );
 
-    private static final Map<String, String> CONTACT_LABELS = Map.of(
+    private static final Map<String, String> CONTACT_LABELS = linkedMapOf(
             "email", "邮箱",
             "phone", "电话",
             "linkedin", "LinkedIn",
             "github", "GitHub"
     );
 
-    private static final Map<String, String> DIMENSION_LABELS = Map.of(
+    private static final Map<String, String> DIMENSION_LABELS = linkedMapOf(
             "education", "教育背景",
             "experience", "经验经历",
             "skills", "技能匹配",
@@ -111,12 +114,12 @@ public class ResumeScoringService {
     private static final Pattern JD_YEAR_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:年|years?)", Pattern.CASE_INSENSITIVE);
     private static final Pattern EN_TOKEN_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9.+#/-]{1,}");
     private static final Pattern CN_TOKEN_PATTERN = Pattern.compile("[\\u4e00-\\u9fff]{2,}");
-    private static final Set<String> JD_STOPWORDS = Set.of(
+    private static final Set<String> JD_STOPWORDS = setOf(
             "负责", "熟悉", "具备", "优先", "相关", "工作", "岗位", "能力", "经验", "本科", "硕士", "以上",
             "能够", "以及", "参与", "我们", "你将", "需要", "要求", "职责", "加分", "candidate", "experience",
             "ability", "skills", "skill", "years", "year", "with", "and", "for", "the", "you", "our", "job"
     );
-    private static final List<String> CSV_HEADERS = List.of(
+    private static final List<String> CSV_HEADERS = listOf(
             "排名", "上传时间", "岗位JD", "简历文件名", "筛选结论", "面试优先级", "风险等级", "总分", "综合等级",
             "岗位匹配度", "大模型语义分", "估算工作年限", "JD关键词命中",
             "教育背景", "经验经历", "技能匹配", "项目经历", "证书认证", "成果奖项", "简历完整度"
@@ -127,29 +130,29 @@ public class ResumeScoringService {
             "(?:\\bname\\b|\\u59d3\\u540d)\\s*[:\\uFF1A]?\\s*([A-Za-z\\u4e00-\\u9fff·\\s]{2,30})",
             Pattern.CASE_INSENSITIVE
     );
-    private static final List<String> NAME_STOPWORDS = List.of(
+    private static final List<String> NAME_STOPWORDS = listOf(
             "\u5de5\u4f5c\u7ecf\u5386", "\u9879\u76ee\u7ecf\u5386", "\u6559\u80b2\u80cc\u666f", "\u4e13\u4e1a\u6280\u80fd",
             "\u6280\u80fd\u4fe1\u606f", "\u8bc1\u4e66\u8ba4\u8bc1", "\u6210\u679c\u5956\u9879", "\u8054\u7cfb\u65b9\u5f0f",
             "\u4e2a\u4eba\u4fe1\u606f", "\u8d1f\u8d23", "\u53c2\u4e0e", "\u719f\u6089", "\u64c5\u957f", "\u638c\u63e1",
             "\u5f00\u53d1", "\u6d4b\u8bd5", "\u8f6f\u4ef6", "\u5de5\u7a0b\u5e08", "\u624b\u673a", "\u7535\u8bdd",
             "\u90ae\u7bb1", "\u5fae\u4fe1", "\u6027\u522b", "\u5e74\u9f84", "\u7c4d\u8d2f"
     );
-    private static final List<String> PROFILE_FIELD_KEYWORDS = List.of(
+    private static final List<String> PROFILE_FIELD_KEYWORDS = listOf(
             "\u624b\u673a", "\u7535\u8bdd", "\u90ae\u7bb1", "\u5fae\u4fe1", "\u6027\u522b",
             "\u5e74\u9f84", "\u7c4d\u8d2f", "\u51fa\u751f", "\u5c45\u4f4f", "\u6c42\u804c", "email", "phone"
     );
-    private static final List<String> CONTACT_HINT_KEYWORDS = List.of(
+    private static final List<String> CONTACT_HINT_KEYWORDS = listOf(
             "\u624b\u673a", "\u7535\u8bdd", "\u90ae\u7bb1", "\u5fae\u4fe1", "email", "phone", "@"
     );
-    private static final Map<String, List<String>> SECTION_HEADER_KEYWORDS = Map.of(
-            "education", List.of("\u6559\u80b2\u80cc\u666f", "\u6559\u80b2\u7ecf\u5386", "\u5b66\u5386", "education", "academic", "educational background"),
-            "experience", List.of("\u5de5\u4f5c\u7ecf\u5386", "\u5b9e\u4e60\u7ecf\u5386", "\u5de5\u4f5c\u7ecf\u9a8c", "experience", "employment", "work history", "internship experience"),
-            "projects", List.of("\u9879\u76ee\u7ecf\u5386", "\u9879\u76ee\u7ecf\u9a8c", "\u9879\u76ee", "projects", "project"),
-            "skills", List.of("\u4e13\u4e1a\u6280\u80fd", "\u6280\u80fd", "\u6280\u80fd\u4fe1\u606f", "\u6280\u672f\u6808", "technical skills", "skills"),
-            "certifications", List.of("\u8bc1\u4e66", "\u8bc1\u4e66\u8ba4\u8bc1", "\u8ba4\u8bc1", "certifications", "certificates"),
-            "achievements", List.of("\u6210\u679c", "\u5956\u9879", "\u6210\u679c\u5956\u9879", "\u8363\u8a89", "achievements", "awards", "honors", "award experience")
+    private static final Map<String, List<String>> SECTION_HEADER_KEYWORDS = linkedMapOf(
+            "education", listOf("\u6559\u80b2\u80cc\u666f", "\u6559\u80b2\u7ecf\u5386", "\u5b66\u5386", "education", "academic", "educational background"),
+            "experience", listOf("\u5de5\u4f5c\u7ecf\u5386", "\u5b9e\u4e60\u7ecf\u5386", "\u5de5\u4f5c\u7ecf\u9a8c", "experience", "employment", "work history", "internship experience"),
+            "projects", listOf("\u9879\u76ee\u7ecf\u5386", "\u9879\u76ee\u7ecf\u9a8c", "\u9879\u76ee", "projects", "project"),
+            "skills", listOf("\u4e13\u4e1a\u6280\u80fd", "\u6280\u80fd", "\u6280\u80fd\u4fe1\u606f", "\u6280\u672f\u6808", "technical skills", "skills"),
+            "certifications", listOf("\u8bc1\u4e66", "\u8bc1\u4e66\u8ba4\u8bc1", "\u8ba4\u8bc1", "certifications", "certificates"),
+            "achievements", listOf("\u6210\u679c", "\u5956\u9879", "\u6210\u679c\u5956\u9879", "\u8363\u8a89", "achievements", "awards", "honors", "award experience")
     );
-    private static final List<String> EDUCATION_HINT_KEYWORDS = List.of(
+    private static final List<String> EDUCATION_HINT_KEYWORDS = listOf(
             "\u5927\u5b66", "\u5b66\u9662", "\u672c\u79d1", "\u7855\u58eb", "\u535a\u58eb", "\u5b66\u58eb",
             "\u4e13\u4e1a", "\u4e3b\u4fee\u8bfe\u7a0b", "\u6bd5\u4e1a\u9662\u6821", "\u6559\u80b2", "\u5b66\u4f4d",
             "university", "college", "academic"
@@ -157,63 +160,63 @@ public class ResumeScoringService {
     private static final Pattern SCHOOL_NAME_PATTERN = Pattern.compile(
             "([\\u4e00-\\u9fa5A-Za-z（）()\\-]{2,40}(?:大学|学院|职业技术学院|职业学院|专科学校|University|College|Institute))"
     );
-    private static final List<String> DOUBLE_FIRST_CLASS_SCHOOLS = List.of(
+    private static final List<String> DOUBLE_FIRST_CLASS_SCHOOLS = listOf(
             "清华大学", "北京大学", "复旦大学", "上海交通大学", "浙江大学", "南京大学", "中国科学技术大学",
             "武汉大学", "华中科技大学", "中国人民大学", "同济大学", "中山大学", "北京航空航天大学"
     );
-    private static final List<String> PROJECT_985_SCHOOLS = List.of(
+    private static final List<String> PROJECT_985_SCHOOLS = listOf(
             "清华大学", "北京大学", "复旦大学", "上海交通大学", "浙江大学", "南京大学", "中国科学技术大学",
             "武汉大学", "华中科技大学", "中国人民大学", "同济大学", "中山大学", "北京航空航天大学",
             "西安交通大学", "哈尔滨工业大学", "东南大学", "天津大学", "厦门大学", "南开大学"
     );
-    private static final List<String> PROJECT_211_SCHOOLS = List.of(
+    private static final List<String> PROJECT_211_SCHOOLS = listOf(
             "北京邮电大学", "北京交通大学", "华东师范大学", "上海财经大学", "暨南大学", "苏州大学",
             "南京理工大学", "华中师范大学", "湖南大学", "郑州大学", "西南大学", "合肥工业大学"
     );
-    private static final List<String> EXPERIENCE_HINT_KEYWORDS = List.of(
+    private static final List<String> EXPERIENCE_HINT_KEYWORDS = listOf(
             "\u6709\u9650\u516c\u53f8", "\u96c6\u56e2", "\u5de5\u4f5c",
             "\u5b9e\u4e60", "\u4efb\u804c", "\u5c97\u4f4d", "intern", "employment", "experience"
     );
-    private static final List<String> PROJECT_HINT_KEYWORDS = List.of(
+    private static final List<String> PROJECT_HINT_KEYWORDS = listOf(
             "\u9879\u76ee", "\u9879\u76ee\u4ecb\u7ecd", "\u9879\u76ee\u7b80\u4ecb", "\u9879\u76ee\u5730\u5740",
             "\u91cd\u6784", "\u4e0a\u7ebf",
             "project", "system", "platform", "module"
     );
-    private static final List<String> SKILL_HINT_KEYWORDS = List.of(
+    private static final List<String> SKILL_HINT_KEYWORDS = listOf(
             "\u6280\u672f\u6808", "\u4f7f\u7528\u6280\u672f", "\u719f\u6089", "\u638c\u63e1", "\u4e86\u89e3",
             "\u8bed\u8a00\u4e0e\u57fa\u7840", "\u6570\u636e\u5e93\u4e0e\u7f13\u5b58", "\u5e76\u53d1\u4e0e\u6027\u80fd",
             "\u6846\u67b6\u4e0e\u4e2d\u95f4\u4ef6", "\u6280\u80fd", "skills", "technical"
     );
-    private static final List<String> CERTIFICATION_HINT_KEYWORDS = List.of(
+    private static final List<String> CERTIFICATION_HINT_KEYWORDS = listOf(
             "\u8bc1\u4e66", "\u8ba4\u8bc1", "\u8f6f\u8003", "\u8f6f\u4ef6\u8bbe\u8ba1\u5e08",
             "cet", "\u82f1\u8bed\u516d\u7ea7", "\u8d44\u683c"
     );
-    private static final List<String> ACHIEVEMENT_HINT_KEYWORDS = List.of(
+    private static final List<String> ACHIEVEMENT_HINT_KEYWORDS = listOf(
             "\u83b7\u5956", "\u5956\u5b66\u91d1", "\u7ade\u8d5b", "\u5956", "\u8363\u8a89",
             "\u56fd\u4e09", "\u7701\u4e8c", "\u4e00\u7b49\u5956", "\u4e8c\u7b49\u5956", "\u4e09\u7b49\u5956",
             "award", "honor", "competition"
     );
-    private static final List<String> TECH_TERM_KEYWORDS = List.of(
+    private static final List<String> TECH_TERM_KEYWORDS = listOf(
             "java", "spring", "springboot", "spring cloud", "mysql", "redis", "rabbitmq", "rocketmq",
             "nginx", "jwt", "minio", "mybatis", "mybatis-plus", "juc", "jvm", "go", "gin", "gorm",
             "c#", "c/c++", "labview", "mqtt", "tcp", "sql", "linux"
     );
-    private static final List<String> SECTION_OUTPUT_ORDER = List.of(
+    private static final List<String> SECTION_OUTPUT_ORDER = listOf(
             "education", "experience", "projects", "skills", "certifications", "achievements"
     );
-    private static final List<String> SECTION_CLASSIFY_ORDER = List.of(
+    private static final List<String> SECTION_CLASSIFY_ORDER = listOf(
             "certifications", "achievements", "skills", "projects", "experience", "education"
     );
-    private static final List<String> EXPERIENCE_EMPLOYER_HINT_KEYWORDS = List.of(
+    private static final List<String> EXPERIENCE_EMPLOYER_HINT_KEYWORDS = listOf(
             "有限公司", "公司", "集团", "科技", "银行", "研究院", "研究所", "事务所", "工作室"
     );
-    private static final List<String> EXPERIENCE_ROLE_HINT_KEYWORDS = List.of(
+    private static final List<String> EXPERIENCE_ROLE_HINT_KEYWORDS = listOf(
             "实习", "实习生", "工程师", "开发", "测试", "架构师", "经理", "主管", "顾问", "任职", "岗位"
     );
-    private static final List<String> EXPERIENCE_NOISE_KEYWORDS = List.of(
+    private static final List<String> EXPERIENCE_NOISE_KEYWORDS = listOf(
             "项目", "项目介绍", "项目简介", "项目地址", "挑战杯", "竞赛", "大学生", "校园经历", "实验室", "成员"
     );
-    private static final List<String> EDUCATION_NOISE_KEYWORDS = List.of(
+    private static final List<String> EDUCATION_NOISE_KEYWORDS = listOf(
             "校园经历", "实验室", "成员"
     );
 
@@ -237,15 +240,15 @@ public class ResumeScoringService {
     }
 
     public Path getResumeDir() {
-        return Path.of(appProperties.getResumeDir());
+        return Paths.get(appProperties.getResumeDir());
     }
 
     public Path getOutputDir() {
-        return Path.of(appProperties.getOutputDir());
+        return Paths.get(appProperties.getOutputDir());
     }
 
     public Path getConfigPath() {
-        return Path.of(appProperties.getConfigPath());
+        return Paths.get(appProperties.getConfigPath());
     }
 
     public ScoringBundle scoreWithDefaults(String jdText) throws IOException {
@@ -632,15 +635,15 @@ public class ResumeScoringService {
         }
 
         String schoolLevel = "";
-        if (containsAnyKeyword(source, List.of("双一流"))) {
+        if (containsAnyKeyword(source, listOf("双一流"))) {
             schoolLevel = "双一流";
         } else if (containsSchoolName(schoolName, DOUBLE_FIRST_CLASS_SCHOOLS)) {
             schoolLevel = "双一流";
-        } else if (containsAnyKeyword(source, List.of("985"))) {
+        } else if (containsAnyKeyword(source, listOf("985"))) {
             schoolLevel = "985";
         } else if (containsSchoolName(schoolName, PROJECT_985_SCHOOLS)) {
             schoolLevel = "985";
-        } else if (containsAnyKeyword(source, List.of("211"))) {
+        } else if (containsAnyKeyword(source, listOf("211"))) {
             schoolLevel = "211";
         } else if (containsSchoolName(schoolName, PROJECT_211_SCHOOLS)) {
             schoolLevel = "211";
@@ -666,11 +669,11 @@ public class ResumeScoringService {
             }
         }
 
-        List<String> topLines = rawText.lines()
+        List<String> topLines = textLines(rawText)
                 .map(String::trim)
                 .filter(StringUtils::hasText)
                 .limit(10)
-                .toList();
+                .collect(Collectors.toList());
         for (String line : topLines) {
             String candidate = cleanupName(line);
             if (looksLikeName(candidate)) {
@@ -728,10 +731,10 @@ public class ResumeScoringService {
     }
 
     private ResumeSections extractResumeSections(String rawText) {
-        List<String> lines = rawText.lines()
+        List<String> lines = textLines(rawText)
                 .map(String::trim)
                 .filter(StringUtils::hasText)
-                .toList();
+                .collect(Collectors.toList());
         return new ResumeSections(
                 extractSection(lines, "education"),
                 extractSection(lines, "experience"),
@@ -743,7 +746,7 @@ public class ResumeScoringService {
     }
 
     private String extractSection(List<String> lines, String sectionKey) {
-        List<String> aliases = DETAIL_SECTION_ALIASES.getOrDefault(sectionKey, List.of(sectionKey));
+        List<String> aliases = DETAIL_SECTION_ALIASES.getOrDefault(sectionKey, listOf(sectionKey));
         int startIndex = findSectionIndex(lines, aliases);
         if (startIndex < 0) {
             return "";
@@ -800,10 +803,10 @@ public class ResumeScoringService {
             }
         }
 
-        List<String> lines = rawText.lines()
+        List<String> lines = textLines(rawText)
                 .map(this::sanitizeResumeLine)
                 .filter(StringUtils::hasText)
-                .toList();
+                .collect(Collectors.toList());
 
         for (int index = 0; index < lines.size(); index++) {
             String candidate = cleanupCandidateName(lines.get(index));
@@ -824,10 +827,10 @@ public class ResumeScoringService {
     }
 
     private ResumeSections extractResumeSectionsSafely(String rawText) {
-        List<String> lines = rawText.lines()
+        List<String> lines = textLines(rawText)
                 .map(this::sanitizeResumeLine)
                 .filter(StringUtils::hasText)
-                .toList();
+                .collect(Collectors.toList());
         Map<String, List<String>> classifiedSections = classifySectionLines(lines);
         return new ResumeSections(
                 resolveSectionContent(classifiedSections, lines, "education"),
@@ -895,7 +898,7 @@ public class ResumeScoringService {
         if (!StringUtils.hasText(normalizedLine) || normalizedLine.length() > 24) {
             return false;
         }
-        List<String> aliases = SECTION_HEADER_KEYWORDS.getOrDefault(sectionKey, List.of(sectionKey));
+        List<String> aliases = SECTION_HEADER_KEYWORDS.getOrDefault(sectionKey, listOf(sectionKey));
         for (String alias : aliases) {
             String normalizedAlias = normalizeHeaderText(alias);
             if (normalizedLine.equals(normalizedAlias) || normalizedLine.startsWith(normalizedAlias)) {
@@ -1096,7 +1099,7 @@ public class ResumeScoringService {
         int score = 0;
 
         switch (sectionKey) {
-            case "education" -> {
+            case "education": {
                 boolean degreeLine = line.matches(".*(本科|硕士|博士|学士|研究生|主修课程|毕业院校|教育背景|教育经历).*");
                 boolean schoolLine = (line.contains("大学") || line.contains("学院")
                         || lower.contains("university") || lower.contains("college"))
@@ -1119,8 +1122,9 @@ public class ResumeScoringService {
                 if (!degreeLine && line.matches(".*(挑战杯|竞赛|项目|后端开发|AI智能体开发).*")) {
                     score -= 4;
                 }
+                break;
             }
-            case "experience" -> {
+            case "experience": {
                 if (containsAnyKeyword(lower, EXPERIENCE_HINT_KEYWORDS)) {
                     score += 4;
                 }
@@ -1136,8 +1140,9 @@ public class ResumeScoringService {
                 if (line.contains("项目介绍") || line.contains("项目简介") || line.contains("项目成果")) {
                     score -= 3;
                 }
+                break;
             }
-            case "projects" -> {
+            case "projects": {
                 if (containsAnyKeyword(lower, PROJECT_HINT_KEYWORDS)) {
                     score += 4;
                 }
@@ -1150,8 +1155,9 @@ public class ResumeScoringService {
                 if (line.matches(".*(智慧农场|校园点餐系统|在线教育系统|升级系统).*")) {
                     score += 3;
                 }
+                break;
             }
-            case "skills" -> {
+            case "skills": {
                 if (containsAnyKeyword(lower, SKILL_HINT_KEYWORDS)) {
                     score += 4;
                 }
@@ -1161,16 +1167,18 @@ public class ResumeScoringService {
                 if (line.matches(".*(熟悉|掌握|了解).*(Java|Spring|MySQL|Redis|RabbitMQ|Go|C#|C/C\\+\\+).*")) {
                     score += 3;
                 }
+                break;
             }
-            case "certifications" -> {
+            case "certifications": {
                 if (containsAnyKeyword(lower, CERTIFICATION_HINT_KEYWORDS)) {
                     score += 5;
                 }
                 if (line.contains("登录认证") || line.contains("权限控制") || line.contains("鉴权")) {
                     score -= 5;
                 }
+                break;
             }
-            case "achievements" -> {
+            case "achievements": {
                 if (containsAnyKeyword(lower, ACHIEVEMENT_HINT_KEYWORDS)) {
                     score += 5;
                 }
@@ -1180,8 +1188,10 @@ public class ResumeScoringService {
                 if (line.matches(".*(国赛|省赛|校级|一等奖|二等奖|三等奖|奖学金).*")) {
                     score += 3;
                 }
+                break;
             }
-            default -> {
+            default: {
+                break;
             }
         }
         return score;
@@ -1191,38 +1201,57 @@ public class ResumeScoringService {
         if (!StringUtils.hasText(currentSection) || looksLikeMetadataLine(line)) {
             return false;
         }
-        return switch (currentSection) {
-            case "education" -> line.matches(".*(课程|专业|研究方向|绩点|排名|奖学金|英语六级|CET|软考|程序设计|数据库系统).*")
-                    || line.startsWith("与");
-            case "experience" -> line.startsWith("负责")
-                    || line.startsWith("参与")
-                    || line.startsWith("主导")
-                    || line.contains("接口")
-                    || line.contains("测试");
-            case "projects" -> line.startsWith("项目")
-                    || line.startsWith("本项目")
-                    || line.startsWith("我在该项目")
-                    || line.startsWith("负责")
-                    || line.startsWith("实现")
-                    || line.startsWith("使用")
-                    || line.startsWith("设计")
-                    || line.contains("项目成果")
-                    || line.contains("项目地址")
-                    || line.startsWith("技术栈")
-                    || line.startsWith("主要完成如下功能");
-            case "skills" -> line.contains("技术栈")
-                    || line.contains("熟悉")
-                    || line.contains("掌握")
-                    || line.contains("了解")
-                    || line.contains("基础")
-                    || line.contains("中间件")
+        if ("education".equals(currentSection)) {
+            return containsAnyKeyword(line.toLowerCase(Locale.ROOT), EDUCATION_HINT_KEYWORDS)
+                    || line.contains("\u4e13\u4e1a")
+                    || line.contains("\u7ee9\u70b9")
+                    || line.contains("\u6392\u540d")
+                    || line.contains("CET");
+        }
+        if ("experience".equals(currentSection)) {
+            return line.startsWith("\u8d1f\u8d23")
+                    || line.startsWith("\u53c2\u4e0e")
+                    || line.startsWith("\u4e3b\u5bfc")
+                    || line.contains("\u63a5\u53e3")
+                    || line.contains("\u6d4b\u8bd5");
+        }
+        if ("projects".equals(currentSection)) {
+            return line.startsWith("\u9879\u76ee")
+                    || line.startsWith("\u672c\u9879\u76ee")
+                    || line.startsWith("\u6211\u5728\u8be5\u9879\u76ee")
+                    || line.startsWith("\u8d1f\u8d23")
+                    || line.startsWith("\u5b9e\u73b0")
+                    || line.startsWith("\u4f7f\u7528")
+                    || line.startsWith("\u8bbe\u8ba1")
+                    || line.contains("\u9879\u76ee\u6210\u679c")
+                    || line.contains("\u9879\u76ee\u5730\u5740")
+                    || line.startsWith("\u6280\u672f\u6808");
+        }
+        if ("skills".equals(currentSection)) {
+            return line.contains("\u6280\u672f\u6808")
+                    || line.contains("\u719f\u6089")
+                    || line.contains("\u638c\u63e1")
+                    || line.contains("\u4e86\u89e3")
+                    || line.contains("\u57fa\u7840")
+                    || line.contains("\u4e2d\u95f4\u4ef6")
                     || countKeywordHits(line.toLowerCase(Locale.ROOT), TECH_TERM_KEYWORDS).count() >= 2;
-            case "certifications" -> line.matches(".*(证书|认证|软考|CET|英语六级).*");
-            case "achievements" -> line.matches(".*(竞赛|奖学金|荣誉|一等奖|二等奖|三等奖|国赛|省赛).*");
-            default -> false;
-        };
+        }
+        if ("certifications".equals(currentSection)) {
+            return line.contains("\u8bc1\u4e66")
+                    || line.contains("\u8ba4\u8bc1")
+                    || line.contains("\u8f6f\u8003")
+                    || line.contains("CET");
+        }
+        if ("achievements".equals(currentSection)) {
+            return line.contains("\u7ade\u8d5b")
+                    || line.contains("\u5956\u5b66\u91d1")
+                    || line.contains("\u8363\u8a89")
+                    || line.contains("\u4e00\u7b49\u5956")
+                    || line.contains("\u4e8c\u7b49\u5956")
+                    || line.contains("\u4e09\u7b49\u5956");
+        }
+        return false;
     }
-
     private void appendSectionLine(List<String> sectionLines, String line) {
         if (sectionLines == null || !StringUtils.hasText(line)) {
             return;
@@ -1262,28 +1291,38 @@ public class ResumeScoringService {
             return true;
         }
 
-        return switch (sectionKey) {
-            case "education" -> containsAnyKeyword(lower, EDUCATION_NOISE_KEYWORDS);
-            case "experience" -> lower.contains("campus experience")
-                    || line.contains("校园经历")
+        if ("education".equals(sectionKey)) {
+            return containsAnyKeyword(lower, EDUCATION_NOISE_KEYWORDS);
+        }
+        if ("experience".equals(sectionKey)) {
+            return lower.contains("campus experience")
+                    || line.contains("\u6821\u56ed\u7ecf\u5386")
                     || DATE_ONLY_LINE_PATTERN.matcher(line).matches()
                     || (!shouldCountForExperienceYears(line)
-                    && !line.startsWith("负责")
-                    && !line.startsWith("参与")
-                    && !line.startsWith("主导")
-                    && !line.startsWith("协助"));
-            case "projects" -> line.startsWith("与")
-                    || line.matches(".*(高等数学|线性代数|数据结构|操作系统|计算机网络|程序设计|数据库系统|英语六级|软考).*")
+                    && !line.startsWith("\u8d1f\u8d23")
+                    && !line.startsWith("\u53c2\u4e0e")
+                    && !line.startsWith("\u4e3b\u5bfc")
+                    && !line.startsWith("\u534f\u52a9"));
+        }
+        if ("projects".equals(sectionKey)) {
+            return line.startsWith("\u4e3b")
+                    || line.matches(".*(\u9ad8\u7b49\u6570\u5b66|\u7ebf\u6027\u4ee3\u6570|\u6570\u636e\u7ed3\u6784|\u64cd\u4f5c\u7cfb\u7edf|\u8ba1\u7b97\u673a\u7f51\u7edc|\u7a0b\u5e8f\u8bbe\u8ba1|\u6570\u636e\u5e93\u7cfb\u7edf|\u82f1\u8bed\u516d\u7ea7|\u8f6f\u8003).*")
                     || lower.contains("campus experience");
-            case "skills" -> containsContactSignal(line);
-            case "certifications" -> line.contains("登录认证")
-                    || line.contains("权限控制")
-                    || line.contains("异常处理")
-                    || line.contains("返回结果")
+        }
+        if ("skills".equals(sectionKey)) {
+            return containsContactSignal(line);
+        }
+        if ("certifications".equals(sectionKey)) {
+            return line.contains("\u767b\u5f55\u8ba4\u8bc1")
+                    || line.contains("\u6743\u9650\u63a7\u5236")
+                    || line.contains("\u5f02\u5e38\u5904\u7406")
+                    || line.contains("\u8fd4\u56de\u7ed3\u679c")
                     || countKeywordHits(lower, TECH_TERM_KEYWORDS).count() >= 2;
-            case "achievements" -> lower.contains("campus experience");
-            default -> false;
-        };
+        }
+        if ("achievements".equals(sectionKey)) {
+            return lower.contains("campus experience");
+        }
+        return false;
     }
 
     private String toJson(Object value) throws IOException {
@@ -1303,7 +1342,7 @@ public class ResumeScoringService {
             return "";
         }
         String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-        return normalized.lines()
+        return textLines(normalized)
                 .map(String::trim)
                 .filter(StringUtils::hasText)
                 .collect(Collectors.joining("\n"));
@@ -1311,7 +1350,7 @@ public class ResumeScoringService {
 
     private HitResult countKeywordHits(String text, List<String> keywords) {
         if (!StringUtils.hasText(text) || keywords == null) {
-            return new HitResult(0, List.of());
+            return new HitResult(0, listOf());
         }
         String lowerText = text.toLowerCase(Locale.ROOT);
         List<String> hits = new ArrayList<>();
@@ -1334,7 +1373,7 @@ public class ResumeScoringService {
     }
 
     private boolean hasSection(String text, String sectionName) {
-        List<String> aliases = SECTION_ALIASES.getOrDefault(sectionName, List.of(sectionName));
+        List<String> aliases = SECTION_ALIASES.getOrDefault(sectionName, listOf(sectionName));
         String lowerText = text.toLowerCase(Locale.ROOT);
         return aliases.stream().map(alias -> alias.toLowerCase(Locale.ROOT)).anyMatch(lowerText::contains);
     }
@@ -1349,7 +1388,7 @@ public class ResumeScoringService {
         }
 
         List<MonthRange> ranges = new ArrayList<>();
-        for (String line : text.lines().map(this::sanitizeResumeLine).filter(StringUtils::hasText).toList()) {
+        for (String line : textLines(text).map(this::sanitizeResumeLine).filter(StringUtils::hasText).collect(Collectors.toList())) {
             if (!shouldCountForExperienceYears(line)) {
                 continue;
             }
@@ -1459,7 +1498,7 @@ public class ResumeScoringService {
         return CONTACT_PATTERNS.entrySet().stream()
                 .filter(entry -> entry.getValue().matcher(text).find())
                 .map(entry -> CONTACT_LABELS.getOrDefault(entry.getKey(), entry.getKey()))
-                .toList();
+                .collect(Collectors.toList());
     }
 
     private ScoreText computeContactScore(String text) {
@@ -1501,31 +1540,36 @@ public class ResumeScoringService {
         }
 
         if (StringUtils.hasText(profile.degree())) {
-            double degreeScore = switch (profile.degree()) {
-                case "博士" -> 40.0;
-                case "硕士" -> 34.0;
-                case "学士" -> 28.0;
-                case "大专" -> 18.0;
-                default -> 10.0;
-            };
+            double degreeScore = 10.0;
+            if ("???".equals(profile.degree())) {
+                degreeScore = 40.0;
+            } else if ("???".equals(profile.degree())) {
+                degreeScore = 34.0;
+            } else if ("???".equals(profile.degree())) {
+                degreeScore = 28.0;
+            } else if ("???".equals(profile.degree())) {
+                degreeScore = 18.0;
+            }
             score += degreeScore;
             details.add("学历识别：" + profile.degree());
         }
 
         if (StringUtils.hasText(profile.schoolName())) {
             score += 15;
-            details.add("学校识别：" + profile.schoolName());
+            details.add("?????" + profile.schoolName());
         }
 
         if (StringUtils.hasText(profile.schoolLevel())) {
-            double schoolLevelScore = switch (profile.schoolLevel()) {
-                case "双一流" -> 20.0;
-                case "985" -> 18.0;
-                case "211" -> 15.0;
-                default -> 0.0;
-            };
+            double schoolLevelScore = 0.0;
+            if ("???".equals(profile.schoolLevel())) {
+                schoolLevelScore = 20.0;
+            } else if ("985".equals(profile.schoolLevel())) {
+                schoolLevelScore = 18.0;
+            } else if ("211".equals(profile.schoolLevel())) {
+                schoolLevelScore = 15.0;
+            }
             score += schoolLevelScore;
-            details.add("院校层级：" + profile.schoolLevel());
+            details.add("?????" + profile.schoolLevel());
         }
 
         if (Pattern.compile("gpa|绩点|top\\s*\\d+%|排名", Pattern.CASE_INSENSITIVE).matcher(text).find()) {
@@ -1642,7 +1686,7 @@ public class ResumeScoringService {
 
     private ScoreResult scoreCompleteness(String text, DimensionConfig dimension) {
         ScoreText contactScore = computeContactScore(text);
-        long sectionHits = List.of("education", "experience", "projects", "skills").stream().filter(section -> hasSection(text, section)).count();
+        long sectionHits = listOf("education", "experience", "projects", "skills").stream().filter(section -> hasSection(text, section)).count();
         double sectionScore = Math.min(sectionHits / 4.0 * 60.0, 60.0);
         double score = Math.min(contactScore.score() * 0.4 + sectionScore, 100.0);
         return new ScoreResult("completeness", dimension.getWeight(), score, contactScore.details() + "；核心版块命中：" + sectionHits + "/4");
@@ -1676,7 +1720,7 @@ public class ResumeScoringService {
             details.add("JD 未明确要求工作年限");
         }
 
-        long sectionHits = List.of("experience", "projects", "skills").stream().filter(section -> hasSection(resumeText, section)).count();
+        long sectionHits = listOf("experience", "projects", "skills").stream().filter(section -> hasSection(resumeText, section)).count();
         score += Math.min(sectionHits / 3.0 * 10.0, 10.0);
         details.add("与岗位相关核心版块命中：" + sectionHits + "/3");
         return new ScoreResult("job_match", weight, Math.min(score, 100.0), joinOrDefault(details, "岗位匹配度信息较少"));
@@ -1690,16 +1734,22 @@ public class ResumeScoringService {
         LlmEvaluation llmEvaluation = null;
 
         for (DimensionConfig dimension : safeDimensions(config.getDimensions())) {
-            ScoreResult scoreResult = switch (dimension.getName()) {
-                case "education" -> scoreEducationEnhanced(scoringText, dimension);
-                case "experience" -> scoreExperience(scoringText, dimension);
-                case "skills" -> scoreSkills(scoringText, dimension);
-                case "projects" -> scoreProjects(scoringText, dimension);
-                case "certifications" -> scoreCertifications(scoringText, dimension);
-                case "achievements" -> scoreAchievements(scoringText, dimension);
-                case "completeness" -> scoreCompleteness(scoringText, dimension);
-                default -> null;
-            };
+            ScoreResult scoreResult = null;
+            if ("education".equals(dimension.getName())) {
+                scoreResult = scoreEducationEnhanced(scoringText, dimension);
+            } else if ("experience".equals(dimension.getName())) {
+                scoreResult = scoreExperience(scoringText, dimension);
+            } else if ("skills".equals(dimension.getName())) {
+                scoreResult = scoreSkills(scoringText, dimension);
+            } else if ("projects".equals(dimension.getName())) {
+                scoreResult = scoreProjects(scoringText, dimension);
+            } else if ("certifications".equals(dimension.getName())) {
+                scoreResult = scoreCertifications(scoringText, dimension);
+            } else if ("achievements".equals(dimension.getName())) {
+                scoreResult = scoreAchievements(scoringText, dimension);
+            } else if ("completeness".equals(dimension.getName())) {
+                scoreResult = scoreCompleteness(scoringText, dimension);
+            }
             if (scoreResult != null) {
                 results.add(scoreResult);
                 weightedSum += scoreResult.score() * scoreResult.weight();
@@ -1779,8 +1829,8 @@ public class ResumeScoringService {
             bonus += 4;
         }
 
-        long weakCoreCount = List.of(experience, skills, projects, completeness).stream().filter(score -> score < 45).count();
-        long strongCoreCount = List.of(experience, skills, projects, completeness).stream().filter(score -> score >= 70).count();
+        long weakCoreCount = listOf(experience, skills, projects, completeness).stream().filter(score -> score < 45).count();
+        long strongCoreCount = listOf(experience, skills, projects, completeness).stream().filter(score -> score >= 70).count();
         penalty += weakCoreCount * 2.5;
         bonus += strongCoreCount * 1.5;
 
@@ -1811,12 +1861,12 @@ public class ResumeScoringService {
 
     private List<String> extractJdKeywords(String jdText, ScoringConfig config) {
         if (!StringUtils.hasText(jdText)) {
-            return List.of();
+            return listOf();
         }
 
         List<String> vocabHits = collectVocabulary(config).stream()
-                .filter(keyword -> countKeywordHits(jdText, List.of(keyword)).count() > 0)
-                .toList();
+                .filter(keyword -> countKeywordHits(jdText, listOf(keyword)).count() > 0)
+                .collect(Collectors.toList());
         if (!vocabHits.isEmpty()) {
             return vocabHits;
         }
@@ -1834,7 +1884,7 @@ public class ResumeScoringService {
                 .filter(token -> token.length() >= 2)
                 .filter(token -> !JD_STOPWORDS.contains(token))
                 .limit(20)
-                .toList();
+                .collect(Collectors.toList());
     }
 
     private List<String> collectVocabulary(ScoringConfig config) {
@@ -1891,16 +1941,16 @@ public class ResumeScoringService {
         DimensionConfig educationDimension = findDimension(config, "education");
         DimensionConfig skillDimension = findDimension(config, "skills");
         List<String> degreeHits = educationDimension == null
-                ? List.of()
+                ? listOf()
                 : countKeywordHits(text, safeList(educationDimension.getDegreeKeywords())).matches();
         List<String> skillHits = skillDimension == null
-                ? List.of()
+                ? listOf()
                 : countKeywordHits(text, safeList(skillDimension.getKeywords())).matches();
-        HitResult jdHits = jobRequirements == null ? new HitResult(0, List.of()) : countKeywordHits(text, jobRequirements.keywords());
+        HitResult jdHits = jobRequirements == null ? new HitResult(0, listOf()) : countKeywordHits(text, jobRequirements.keywords());
         boolean yearRequirementMet = jobRequirements == null
                 || jobRequirements.minYears() <= 0
                 || experienceYears >= jobRequirements.minYears();
-        long coreSectionHits = List.of("education", "experience", "projects", "skills")
+        long coreSectionHits = listOf("education", "experience", "projects", "skills")
                 .stream()
                 .filter(section -> hasSection(text, section))
                 .count();
@@ -2008,11 +2058,18 @@ public class ResumeScoringService {
     }
 
     private String determineInterviewPriority(String recommendation) {
-        return switch (recommendation) {
+        if ("浼樺厛绾﹂潰".equals(recommendation)) {
+            return "楂?";
+        }
+        if ("寤鸿绾﹂潰".equals(recommendation) || "杩涘叆澶囬€?".equals(recommendation)) {
+            return "涓?";
+        }
+        return "浣?";
+/*        return switch (recommendation) {
             case "优先约面" -> "高";
             case "建议约面", "进入备选" -> "中";
             default -> "低";
-        };
+        };*/
     }
 
     private String determineRiskLevel(
@@ -2054,12 +2111,17 @@ public class ResumeScoringService {
     }
 
     private String buildOverallEvaluation(String recommendation) {
-        return switch (recommendation) {
-            case "优先约面" -> "简历中已经出现较强的岗位相关信号，建议优先投入正式面试资源。";
-            case "建议约面" -> "简历具备一定推进价值，建议安排一轮面试进一步验证关键能力。";
-            case "进入备选" -> "简历存在部分可取信号，但关键证据还不够集中，适合作为备选候选人。";
-            default -> "当前简历中的有效信号不足以支撑面试优先级，暂不建议投入完整面试时段。";
-        };
+        String normalized = normalizeRecommendation(recommendation);
+        if ("????".equals(normalized)) {
+            return "??????????????????????????????????????????";
+        }
+        if ("????".equals(normalized)) {
+            return "????????????????????????????????????????????";
+        }
+        if ("????".equals(normalized)) {
+            return "????????????????????????????????????????????";
+        }
+        return "??????????????????????????????????";
     }
 
     private String buildFitSummary(
@@ -2104,7 +2166,7 @@ public class ResumeScoringService {
         if (highlights.isEmpty()) {
             highlights.add("暂未识别到特别集中的亮点，需要通过面试进一步验证候选人的强项。");
         }
-        return highlights.stream().limit(4).toList();
+        return highlights.stream().limit(4).collect(Collectors.toList());
     }
 
     private List<String> buildRiskPoints(
@@ -2124,20 +2186,14 @@ public class ResumeScoringService {
         results.stream()
                 .filter(item -> item.score() < 55)
                 .limit(3)
-                .forEach(item -> riskPoints.add(switch (item.name()) {
-                    case "skills" -> "关键技能覆盖度偏低，需在面试中核验与岗位直接相关的工具和场景经验。";
-                    case "projects" -> "项目描述支撑不足，建议面试时重点拆解项目职责、难点与产出。";
-                    case "experience" -> "经历成熟度信号一般，建议按时间线核验职责变化和业务复杂度。";
-                    case "job_match" -> "与 JD 的直接匹配信号偏弱，若继续推进建议先做电话初筛。";
-                    default -> DIMENSION_LABELS.get(item.name()) + "信号较弱，容易影响初筛效率。";
-                }));
+                .forEach(item -> riskPoints.add(buildRiskMessage(item.name())));
         if (llmEvaluation != null && llmEvaluation.available()) {
-            return mergeUnique(llmEvaluation.risks(), riskPoints).stream().limit(4).toList();
+            return mergeUnique(llmEvaluation.risks(), riskPoints).stream().limit(4).collect(Collectors.toList());
         }
         if (riskPoints.isEmpty()) {
             riskPoints.add("当前未识别到明显高风险项，但仍建议在面试中验证核心项目真实性与深度。");
         }
-        return riskPoints.stream().limit(4).toList();
+        return riskPoints.stream().limit(4).collect(Collectors.toList());
     }
 
     private List<String> buildInterviewFocus(
@@ -2150,26 +2206,52 @@ public class ResumeScoringService {
         if (jobRequirements != null && !jobRequirements.keywords().isEmpty()) {
             List<String> missingKeywords = missingKeywords(jobRequirements.keywords(), facts.jdHits().matches());
             if (!missingKeywords.isEmpty()) {
-                focusAreas.add("重点核验候选人对 " + String.join(" / ", missingKeywords.stream().limit(3).toList()) + " 的真实使用场景与深度。");
+                focusAreas.add("重点核验候选人对 " + String.join(" / ", missingKeywords.stream().limit(3).collect(Collectors.toList())) + " 的真实使用场景与深度。");
             }
         }
         results.stream()
                 .filter(item -> item.score() < 60)
                 .limit(3)
-                .forEach(item -> focusAreas.add(switch (item.name()) {
-                    case "experience" -> "按时间线核验最近两段经历中的职责范围、团队规模、汇报对象和业务结果。";
-                    case "projects" -> "拆解一个最能代表候选人水平的项目，确认其是否真正主导关键决策。";
-                    case "skills" -> "围绕岗位核心技能做场景化追问，避免只停留在关键词匹配。";
-                    case "achievements" -> "核验成果是否可量化，以及是否与本人直接贡献强相关。";
-                    default -> "关注" + DIMENSION_LABELS.get(item.name()) + "中的薄弱信号，确认是否只是简历表达不足。";
-                }));
+                .forEach(item -> focusAreas.add(buildFocusMessage(item.name())));
         if (llmEvaluation != null && llmEvaluation.available()) {
-            return mergeUnique(llmEvaluation.interviewerFocus(), focusAreas).stream().limit(4).toList();
+            return mergeUnique(llmEvaluation.interviewerFocus(), focusAreas).stream().limit(4).collect(Collectors.toList());
         }
         if (focusAreas.isEmpty()) {
             focusAreas.add("优先验证候选人与岗位最相关的项目深度、业务理解和实际产出。");
         }
-        return focusAreas.stream().limit(4).toList();
+        return focusAreas.stream().limit(4).collect(Collectors.toList());
+    }
+
+    private String buildRiskMessage(String dimensionName) {
+        if ("skills".equals(dimensionName)) {
+            return "??????????????????????????????";
+        }
+        if ("projects".equals(dimensionName)) {
+            return "????????????????????????????????????????";
+        }
+        if ("experience".equals(dimensionName)) {
+            return "???????????????????????????????????";
+        }
+        if ("job_match".equals(dimensionName)) {
+            return "??? JD ?????????????????????????????";
+        }
+        return DIMENSION_LABELS.get(dimensionName) + "?????????????????????????";
+    }
+
+    private String buildFocusMessage(String dimensionName) {
+        if ("experience".equals(dimensionName)) {
+            return "????????????????????????????????????";
+        }
+        if ("projects".equals(dimensionName)) {
+            return "????????????????????????????????????";
+        }
+        if ("skills".equals(dimensionName)) {
+            return "????????????????????????????????????";
+        }
+        if ("achievements".equals(dimensionName)) {
+            return "??????????????????????????????";
+        }
+        return "????" + DIMENSION_LABELS.get(dimensionName) + "?????????????????????";
     }
 
     private List<String> buildInterviewQuestions(
@@ -2184,7 +2266,7 @@ public class ResumeScoringService {
         }
         if (jobRequirements != null && !jobRequirements.keywords().isEmpty()) {
             questions.add("请挑一个最贴近该岗位的项目，重点说明你如何使用 "
-                    + String.join(" / ", jobRequirements.keywords().stream().limit(3).toList())
+                    + String.join(" / ", jobRequirements.keywords().stream().limit(3).collect(Collectors.toList()))
                     + " 解决实际问题，并最终带来了什么结果？");
         } else {
             questions.add("请讲一个最能代表你当前能力上限的项目：背景、你的职责、最难的问题、最终结果分别是什么？");
@@ -2201,7 +2283,7 @@ public class ResumeScoringService {
         if (facts.quantifiedHits() == 0) {
             questions.add("你提到的成果如何衡量？有没有具体指标、金额、效率、用户规模或业务影响可以佐证？");
         }
-        return new ArrayList<>(new LinkedHashSet<>(questions)).stream().limit(4).toList();
+        return new ArrayList<>(new LinkedHashSet<>(questions)).stream().limit(4).collect(Collectors.toList());
     }
 
     private List<String> buildNextStepAdvice(
@@ -2212,22 +2294,26 @@ public class ResumeScoringService {
             LlmEvaluation llmEvaluation
     ) {
         List<String> steps = new ArrayList<>();
-        switch (recommendation) {
-            case "优先约面" -> steps.add("建议优先安排业务一面或用人经理面，直接验证其最强项目与岗位核心能力。");
-            case "建议约面" -> steps.add("建议先安排 20 到 30 分钟电话或视频初筛，再决定是否进入完整面试流程。");
-            case "进入备选" -> steps.add("建议先进入备选池，若当前主候选人储备不足，再补充电话核验。");
-            default -> steps.add("当前信号不足以支撑正式面试，建议暂不推进或等待岗位要求调整后再检索。");
+        String normalized = normalizeRecommendation(recommendation);
+        if ("????".equals(normalized)) {
+            steps.add("????????????????????????????????");
+        } else if ("????".equals(normalized)) {
+            steps.add("????? 20 ? 30 ???????????????????????????");
+        } else if ("????".equals(normalized)) {
+            steps.add("?????????????????????????????????");
+        } else {
+            steps.add("??????????????????????????????");
         }
-        if ("高".equals(riskLevel)) {
-            steps.add("如仍要推进，建议在首轮面试中增加真实性和结果归因的专项追问。");
+        if ("?".equals(riskLevel)) {
+            steps.add("??????????????????????????????");
         }
         if (jobRequirements != null && jobRequirements.minYears() > 0 && !facts.yearRequirementMet()) {
-            steps.add("建议在初筛阶段先确认真实工作年限、全职或实习边界以及独立负责范围。");
+            steps.add("?????????????????????????????????");
         }
         if (llmEvaluation != null && llmEvaluation.available()) {
             steps = mergeUnique(llmEvaluation.suggestions(), steps);
         }
-        return steps.stream().limit(4).toList();
+        return steps.stream().limit(4).collect(java.util.stream.Collectors.toList());
     }
 
     private String buildNarrative(
@@ -2260,15 +2346,15 @@ public class ResumeScoringService {
     ) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("估算工作年限", String.format(Locale.ROOT, "%.1f 年", facts.experienceYears()));
-        snapshot.put("学历信号", facts.degreeHits().isEmpty() ? "未明显识别" : String.join(" / ", facts.degreeHits().stream().limit(3).toList()));
-        snapshot.put("技能命中", facts.skillHits().isEmpty() ? "未明显识别" : String.join(" / ", facts.skillHits().stream().limit(5).toList()));
+        snapshot.put("学历信号", facts.degreeHits().isEmpty() ? "未明显识别" : String.join(" / ", facts.degreeHits().stream().limit(3).collect(Collectors.toList())));
+        snapshot.put("技能命中", facts.skillHits().isEmpty() ? "未明显识别" : String.join(" / ", facts.skillHits().stream().limit(5).collect(Collectors.toList())));
         snapshot.put("量化成果", facts.quantifiedHits() + " 处");
         snapshot.put("联系方式", facts.contacts().isEmpty() ? "未明显识别" : String.join(" / ", facts.contacts()));
         snapshot.put("核心版块完整度", facts.coreSectionHits() + "/4");
         snapshot.put("岗位匹配度", formatScore(getScore(results, "job_match")) + " 分");
         if (jobRequirements != null && !jobRequirements.keywords().isEmpty()) {
             snapshot.put("JD关键词命中", facts.jdHits().count() + "/" + jobRequirements.keywords().size()
-                    + (facts.jdHits().matches().isEmpty() ? "" : "：" + String.join(" / ", facts.jdHits().matches().stream().limit(4).toList())));
+                    + (facts.jdHits().matches().isEmpty() ? "" : "：" + String.join(" / ", facts.jdHits().matches().stream().limit(4).collect(Collectors.toList()))));
         } else {
             snapshot.put("JD关键词命中", "未提供 JD");
         }
@@ -2415,7 +2501,7 @@ public class ResumeScoringService {
         Map<String, Object> jobInfo = new LinkedHashMap<>();
         jobInfo.put("是否启用 JD 定制评分", jobRequirements != null && StringUtils.hasText(jobRequirements.text()));
         jobInfo.put("JD 摘要", jobRequirements == null ? "" : jobRequirements.text().substring(0, Math.min(300, jobRequirements.text().length())));
-        jobInfo.put("JD 关键词", jobRequirements == null ? List.of() : jobRequirements.keywords());
+        jobInfo.put("JD 关键词", jobRequirements == null ? listOf() : jobRequirements.keywords());
         jobInfo.put("JD 最低年限要求", jobRequirements == null ? 0 : jobRequirements.minYears());
         return jobInfo;
     }
@@ -2442,13 +2528,13 @@ public class ResumeScoringService {
         overview.put("建议优先查看", rows.stream()
                 .filter(item -> recommendationLevel(String.valueOf(item.getOrDefault("筛选结论", ""))) >= recommendationLevel("建议约面"))
                 .limit(5)
-                .map(item -> Map.of(
+                .map(item -> linkedMapOf(
                         "文件标识", item.getOrDefault("文件标识", ""),
                         "简历文件名", item.getOrDefault("简历文件名", ""),
                         "筛选结论", item.getOrDefault("筛选结论", ""),
                         "总分", item.getOrDefault("总分", 0)
                 ))
-                .toList());
+                .collect(Collectors.toList()));
         return overview;
     }
 
@@ -2488,20 +2574,20 @@ public class ResumeScoringService {
 
     private Map<String, Object> buildLlmAnalysis(LlmEvaluation llmEvaluation) {
         Map<String, Object> analysis = new LinkedHashMap<>();
-        analysis.put("是否启用", llmEvaluation != null && llmEvaluation.available());
-        analysis.put("服务商", llmEvaluation == null ? "spark" : llmEvaluation.provider());
-        analysis.put("模型", llmEvaluation == null ? "" : llmEvaluation.model());
-        analysis.put("语义分", llmEvaluation != null && llmEvaluation.available() ? round(llmEvaluation.semanticScore()) : "");
-        analysis.put("总结", llmEvaluation == null ? "" : llmEvaluation.summary());
-        analysis.put("岗位匹配总结", llmEvaluation == null ? "" : llmEvaluation.fitSummary());
-        analysis.put("模型建议结论", llmEvaluation == null ? "" : normalizeRecommendation(llmEvaluation.recommendation()));
-        analysis.put("优势", llmEvaluation == null ? List.of() : llmEvaluation.strengths());
-        analysis.put("风险", llmEvaluation == null ? List.of() : llmEvaluation.risks());
-        analysis.put("推进建议", llmEvaluation == null ? List.of() : llmEvaluation.suggestions());
-        analysis.put("面试关注项", llmEvaluation == null ? List.of() : llmEvaluation.interviewerFocus());
-        analysis.put("建议追问", llmEvaluation == null ? List.of() : llmEvaluation.interviewQuestions());
-        analysis.put("推理", llmEvaluation == null ? "" : llmEvaluation.reasoning());
-        analysis.put("错误", llmEvaluation == null ? "" : llmEvaluation.errorMessage());
+        analysis.put("????", llmEvaluation != null && llmEvaluation.available());
+        analysis.put("???", llmEvaluation == null ? "spark" : llmEvaluation.provider());
+        analysis.put("??", llmEvaluation == null ? "" : llmEvaluation.model());
+        analysis.put("???", llmEvaluation != null && llmEvaluation.available() ? round(llmEvaluation.semanticScore()) : "");
+        analysis.put("??", llmEvaluation == null ? "" : llmEvaluation.summary());
+        analysis.put("??????", llmEvaluation == null ? "" : llmEvaluation.fitSummary());
+        analysis.put("??????", llmEvaluation == null ? "" : normalizeRecommendation(llmEvaluation.recommendation()));
+        analysis.put("??", llmEvaluation == null ? listOf() : llmEvaluation.strengths());
+        analysis.put("??", llmEvaluation == null ? listOf() : llmEvaluation.risks());
+        analysis.put("????", llmEvaluation == null ? listOf() : llmEvaluation.suggestions());
+        analysis.put("?????", llmEvaluation == null ? listOf() : llmEvaluation.interviewerFocus());
+        analysis.put("????", llmEvaluation == null ? listOf() : llmEvaluation.interviewQuestions());
+        analysis.put("??", llmEvaluation == null ? "" : llmEvaluation.reasoning());
+        analysis.put("??", llmEvaluation == null ? "" : llmEvaluation.errorMessage());
         return analysis;
     }
 
@@ -2532,15 +2618,21 @@ public class ResumeScoringService {
     }
 
     private int interviewPriorityLevel(String label) {
-        return switch (label) {
-            case "高" -> 3;
-            case "中" -> 2;
-            default -> 1;
-        };
+        if ("?".equals(label)) {
+            return 3;
+        }
+        if ("?".equals(label)) {
+            return 2;
+        }
+        return 1;
     }
 
     private double numericValue(Object value) {
-        return value instanceof Number number ? number.doubleValue() : -1.0;
+        if (value instanceof Number) {
+            Number number = (Number) value;
+            return number.doubleValue();
+        }
+        return -1.0;
     }
 
     private double getScore(List<ScoreResult> results, String name) {
@@ -2561,38 +2653,48 @@ public class ResumeScoringService {
         if (!StringUtils.hasText(raw)) {
             return "";
         }
-        String value = raw.replace("建议进入面试", "建议约面").replace("优先进入面试", "优先约面");
-        if (value.contains("优先")) {
-            return "优先约面";
+        String value = raw.replace("??????", "????").replace("??????", "????");
+        if (value.contains("??")) {
+            return "????";
         }
-        if (value.contains("约面") || value.contains("面试")) {
-            return "建议约面";
+        if (value.contains("??") || value.contains("??") || value.contains("??")) {
+            return "????";
         }
-        if (value.contains("备选")) {
-            return "进入备选";
+        if (value.contains("??")) {
+            return "????";
         }
-        if (value.contains("不推进") || value.contains("不建议") || value.contains("淘汰")) {
-            return "暂不推进";
+        if (value.contains("???") || value.contains("???") || value.contains("??")) {
+            return "????";
         }
         return value;
     }
 
     private int recommendationLevel(String recommendation) {
-        return switch (normalizeRecommendation(recommendation)) {
-            case "优先约面" -> 4;
-            case "建议约面" -> 3;
-            case "进入备选" -> 2;
-            default -> 1;
-        };
+        String normalized = normalizeRecommendation(recommendation);
+        if ("????".equals(normalized)) {
+            return 4;
+        }
+        if ("????".equals(normalized)) {
+            return 3;
+        }
+        if ("????".equals(normalized)) {
+            return 2;
+        }
+        return 1;
     }
 
     private String recommendationFromLevel(int level) {
-        return switch (Math.max(1, Math.min(level, 4))) {
-            case 4 -> "优先约面";
-            case 3 -> "建议约面";
-            case 2 -> "进入备选";
-            default -> "暂不推进";
-        };
+        int safeLevel = Math.max(1, Math.min(level, 4));
+        if (safeLevel == 4) {
+            return "????";
+        }
+        if (safeLevel == 3) {
+            return "????";
+        }
+        if (safeLevel == 2) {
+            return "????";
+        }
+        return "????";
     }
 
     private String formatScore(double score) {
@@ -2600,9 +2702,10 @@ public class ResumeScoringService {
     }
 
     private Map<String, Object> mapValue(Object value) {
-        if (!(value instanceof Map<?, ?> map)) {
-            return Map.of();
+        if (!(value instanceof Map<?, ?>)) {
+            return new LinkedHashMap<String, Object>();
         }
+        Map<?, ?> map = (Map<?, ?>) value;
         Map<String, Object> copied = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             copied.put(String.valueOf(entry.getKey()), entry.getValue());
@@ -2611,12 +2714,12 @@ public class ResumeScoringService {
     }
 
     private void writeCsv(Path csvPath, List<Map<String, Object>> rows) throws IOException {
-        CSVFormat csvFormat = CSVFormat.DEFAULT.builder().setHeader(CSV_HEADERS.toArray(String[]::new)).build();
+        CSVFormat csvFormat = CSVFormat.DEFAULT.builder().setHeader(CSV_HEADERS.toArray(new String[0])).build();
         try (BufferedWriter writer = Files.newBufferedWriter(csvPath, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
              CSVPrinter printer = new CSVPrinter(writer, csvFormat)) {
             for (Map<String, Object> row : rows) {
-                List<Object> values = CSV_HEADERS.stream().map(header -> row.getOrDefault(header, "")).toList();
+                List<Object> values = CSV_HEADERS.stream().map(header -> row.getOrDefault(header, "")).collect(Collectors.toList());
                 printer.printRecord(values);
             }
         }
@@ -2627,7 +2730,7 @@ public class ResumeScoringService {
     }
 
     public String readJdTextFromFile(Path path) throws IOException {
-        return Files.readString(path, StandardCharsets.UTF_8).trim();
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).trim();
     }
 
     private String generateStoredFileName(String originalFilename) {
@@ -2664,87 +2767,321 @@ public class ResumeScoringService {
         return target;
     }
 
+    @SafeVarargs
+    private static <T> List<T> listOf(T... values) {
+        return new ArrayList<T>(Arrays.asList(values));
+    }
+
+    @SafeVarargs
+    private static <T> Set<T> setOf(T... values) {
+        return new LinkedHashSet<T>(Arrays.asList(values));
+    }
+
+    private static <K, V> Map<K, V> linkedMapOf(Object... keyValues) {
+        LinkedHashMap<K, V> map = new LinkedHashMap<K, V>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            @SuppressWarnings("unchecked")
+            K key = (K) keyValues[i];
+            @SuppressWarnings("unchecked")
+            V value = (V) keyValues[i + 1];
+            map.put(key, value);
+        }
+        return map;
+    }
+
+    private static Stream<String> textLines(String text) {
+        if (text == null) {
+            return Stream.empty();
+        }
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        return Arrays.stream(normalized.split("\n"));
+    }
+
     private List<String> safeList(List<String> values) {
-        return values == null ? List.of() : values;
+        return values == null ? listOf() : values;
     }
 
     private List<DimensionConfig> safeDimensions(List<DimensionConfig> values) {
-        return values == null ? List.of() : values;
+        return values == null ? listOf() : values;
     }
 
     private List<String> mergeUnique(List<String> primary, List<String> secondary) {
         LinkedHashSet<String> merged = new LinkedHashSet<>();
-        merged.addAll(primary == null ? List.of() : primary);
-        merged.addAll(secondary == null ? List.of() : secondary);
+        merged.addAll(primary == null ? listOf() : primary);
+        merged.addAll(secondary == null ? listOf() : secondary);
         return new ArrayList<>(merged);
     }
 
     private String joinOrDefault(List<String> details, String fallback) {
-        return details.isEmpty() ? fallback : String.join("；", details);
+        return details.isEmpty() ? fallback : String.join("?", details);
     }
 
     private String getScoreLevel(double score) {
         if (score >= 85) {
-            return "优秀";
+            return "??";
         }
         if (score >= 70) {
-            return "良好";
+            return "??";
         }
         if (score >= 50) {
-            return "中等";
+            return "??";
         }
-        return "待提升";
+        return "???";
     }
 
     private double round(double value) {
         return Math.round(value * 100.0) / 100.0;
     }
 
-    private record HitResult(int count, List<String> matches) {
+    private static final class HitResult {
+        private final int count;
+        private final List<String> matches;
+
+        private HitResult(int count, List<String> matches) {
+            this.count = count;
+            this.matches = matches;
+        }
+
+        private int count() {
+            return count;
+        }
+
+        private List<String> matches() {
+            return matches;
+        }
     }
 
-    private record ScoreText(double score, String details) {
+    private static final class ScoreText {
+        private final double score;
+        private final String details;
+
+        private ScoreText(double score, String details) {
+            this.score = score;
+            this.details = details;
+        }
+
+        private double score() {
+            return score;
+        }
+
+        private String details() {
+            return details;
+        }
     }
 
-    private record PdfTextBundle(String rawText, String normalizedText) {
+    private static final class PdfTextBundle {
+        private final String rawText;
+        private final String normalizedText;
+
+        private PdfTextBundle(String rawText, String normalizedText) {
+            this.rawText = rawText;
+            this.normalizedText = normalizedText;
+        }
+
+        private String rawText() {
+            return rawText;
+        }
+
+        private String normalizedText() {
+            return normalizedText;
+        }
     }
 
-    private record ContactInfo(String phone, String email, String linkedin, String github) {
+    private static final class ContactInfo {
+        private final String phone;
+        private final String email;
+        private final String linkedin;
+        private final String github;
+
+        private ContactInfo(String phone, String email, String linkedin, String github) {
+            this.phone = phone;
+            this.email = email;
+            this.linkedin = linkedin;
+            this.github = github;
+        }
+
+        private String phone() {
+            return phone;
+        }
+
+        private String email() {
+            return email;
+        }
+
+        private String linkedin() {
+            return linkedin;
+        }
+
+        private String github() {
+            return github;
+        }
     }
 
-    private record EducationProfile(String degree, String schoolName, String schoolLevel) {
+    private static final class EducationProfile {
+        private final String degree;
+        private final String schoolName;
+        private final String schoolLevel;
+
+        private EducationProfile(String degree, String schoolName, String schoolLevel) {
+            this.degree = degree;
+            this.schoolName = schoolName;
+            this.schoolLevel = schoolLevel;
+        }
+
+        private String degree() {
+            return degree;
+        }
+
+        private String schoolName() {
+            return schoolName;
+        }
+
+        private String schoolLevel() {
+            return schoolLevel;
+        }
     }
 
-    private record ResumeSections(
-            String education,
-            String experience,
-            String projects,
-            String skills,
-            String certifications,
-            String achievements
-    ) {
+    private static final class ResumeSections {
+        private final String education;
+        private final String experience;
+        private final String projects;
+        private final String skills;
+        private final String certifications;
+        private final String achievements;
+
+        private ResumeSections(String education, String experience, String projects, String skills, String certifications, String achievements) {
+            this.education = education;
+            this.experience = experience;
+            this.projects = projects;
+            this.skills = skills;
+            this.certifications = certifications;
+            this.achievements = achievements;
+        }
+
+        private String education() {
+            return education;
+        }
+
+        private String experience() {
+            return experience;
+        }
+
+        private String projects() {
+            return projects;
+        }
+
+        private String skills() {
+            return skills;
+        }
+
+        private String certifications() {
+            return certifications;
+        }
+
+        private String achievements() {
+            return achievements;
+        }
     }
 
-    private record MonthRange(int startMonthIndex, int endMonthIndex) {
+    private static final class MonthRange {
+        private final int startMonthIndex;
+        private final int endMonthIndex;
+
+        private MonthRange(int startMonthIndex, int endMonthIndex) {
+            this.startMonthIndex = startMonthIndex;
+            this.endMonthIndex = endMonthIndex;
+        }
+
+        private int startMonthIndex() {
+            return startMonthIndex;
+        }
+
+        private int endMonthIndex() {
+            return endMonthIndex;
+        }
     }
 
-    private record ScreeningFacts(
-            double experienceYears,
-            int quantifiedHits,
-            List<String> contacts,
-            List<String> degreeHits,
-            List<String> skillHits,
-            HitResult jdHits,
-            boolean yearRequirementMet,
-            long coreSectionHits
-    ) {
+    private static final class ScreeningFacts {
+        private final double experienceYears;
+        private final int quantifiedHits;
+        private final List<String> contacts;
+        private final List<String> degreeHits;
+        private final List<String> skillHits;
+        private final HitResult jdHits;
+        private final boolean yearRequirementMet;
+        private final long coreSectionHits;
+
+        private ScreeningFacts(double experienceYears, int quantifiedHits, List<String> contacts, List<String> degreeHits, List<String> skillHits, HitResult jdHits, boolean yearRequirementMet, long coreSectionHits) {
+            this.experienceYears = experienceYears;
+            this.quantifiedHits = quantifiedHits;
+            this.contacts = contacts;
+            this.degreeHits = degreeHits;
+            this.skillHits = skillHits;
+            this.jdHits = jdHits;
+            this.yearRequirementMet = yearRequirementMet;
+            this.coreSectionHits = coreSectionHits;
+        }
+
+        private double experienceYears() {
+            return experienceYears;
+        }
+
+        private int quantifiedHits() {
+            return quantifiedHits;
+        }
+
+        private List<String> contacts() {
+            return contacts;
+        }
+
+        private List<String> degreeHits() {
+            return degreeHits;
+        }
+
+        private List<String> skillHits() {
+            return skillHits;
+        }
+
+        private HitResult jdHits() {
+            return jdHits;
+        }
+
+        private boolean yearRequirementMet() {
+            return yearRequirementMet;
+        }
+
+        private long coreSectionHits() {
+            return coreSectionHits;
+        }
     }
 
-    private record ResumeScoreBundle(
-            double totalScore,
-            List<ScoreResult> results,
-            LlmEvaluation llmEvaluation,
-            Map<String, Object> summary
-    ) {
+    private static final class ResumeScoreBundle {
+        private final double totalScore;
+        private final List<ScoreResult> results;
+        private final LlmEvaluation llmEvaluation;
+        private final Map<String, Object> summary;
+
+        private ResumeScoreBundle(double totalScore, List<ScoreResult> results, LlmEvaluation llmEvaluation, Map<String, Object> summary) {
+            this.totalScore = totalScore;
+            this.results = results;
+            this.llmEvaluation = llmEvaluation;
+            this.summary = summary;
+        }
+
+        private double totalScore() {
+            return totalScore;
+        }
+
+        private List<ScoreResult> results() {
+            return results;
+        }
+
+        private LlmEvaluation llmEvaluation() {
+            return llmEvaluation;
+        }
+
+        private Map<String, Object> summary() {
+            return summary;
+        }
     }
 }
