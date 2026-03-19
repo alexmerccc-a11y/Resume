@@ -81,11 +81,18 @@ Invoke-RobocopySync -Source $backendSource -Destination $ServiceRepoPath -Exclud
     "target",
     "logs",
     ".idea",
+    ".vscode",
     "node_modules",
     "dist"
 ) -ExcludeFiles @(
-    "hs_err_pid*.log"
+    "hs_err_pid*.log",
+    "AGENTS.md"
 )
+
+$serviceAgentFile = Join-Path $ServiceRepoPath "AGENTS.md"
+if (Test-Path $serviceAgentFile) {
+    Remove-Item $serviceAgentFile -Force
+}
 
 Publish-Repo -RepoPath $AdminRepoPath -Message $CommitMessage
 Publish-Repo -RepoPath $ServiceRepoPath -Message $CommitMessage
