@@ -1,6 +1,9 @@
 target/
 frontend/node_modules/
 frontend/dist/
+config/application-local.yml
+frontend/.env.local
+frontend/.env.development.local
 logs/
 __pycache__/
 resumes/*.pdf
@@ -12,3 +15,4 @@ backend.log
 backend.err
 .idea/
 hs_err_pid*.log
+split-repos/

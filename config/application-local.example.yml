@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/resume_scoring?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+    username: root
+    password: 123456
+
+server:
+  port: 18080
+
+llm:
+  provider: volcengine
+
+volcengine:
+  endpoint: ${VOLCENGINE_ENDPOINT:https://ark.cn-beijing.volces.com/api/v3/chat/completions}
+  model: ${VOLCENGINE_MODEL:doubao-1-5-pro-32k-250115}
+  api-key: ${VOLCENGINE_API_KEY:}
+  temperature: ${VOLCENGINE_TEMPERATURE:0.1}
+  max-tokens: ${VOLCENGINE_MAX_TOKENS:4096}
+  timeout-seconds: ${VOLCENGINE_TIMEOUT_SECONDS:60}
+
+auth:
+  jwt-secret: ${RESUME_JWT_SECRET:resume-screening-local-jwt-secret}
+  token-expire-hours: ${RESUME_TOKEN_EXPIRE_HOURS:12}
+
+logging:
+  level:
+    root: INFO
+    com.alex.resume: INFO
