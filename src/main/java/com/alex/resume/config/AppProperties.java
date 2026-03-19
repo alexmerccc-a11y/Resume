@@ -8,7 +8,6 @@ public class AppProperties {
     private String resumeDir;
     private String outputDir;
     private String configPath;
-    private String schoolRankingPath;
     private boolean cli;
     private String jdFile;
     private String jdText;
@@ -37,13 +36,6 @@ public class AppProperties {
         this.configPath = configPath;
     }
 
-    public String getSchoolRankingPath() {
-        return schoolRankingPath;
-    }
-
-    public void setSchoolRankingPath(String schoolRankingPath) {
-        this.schoolRankingPath = schoolRankingPath;
-    }
 
     public boolean isCli() {
         return cli;

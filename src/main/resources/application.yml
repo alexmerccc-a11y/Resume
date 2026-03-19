@@ -23,7 +23,6 @@ app:
   resume-dir: resumes
   output-dir: outputs
   config-path: config/scoring_config.json
-  school-ranking-path: 中国高校排名榜单_2025软科_整理版.txt
   cli: false
   jd-file: ""
   jd-text: ""
