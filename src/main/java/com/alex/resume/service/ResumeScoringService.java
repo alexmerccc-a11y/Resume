@@ -24,6 +24,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -261,15 +262,16 @@ public class ResumeScoringService {
 
     public ScoringConfig saveScoringConfig(ScoringConfig scoringConfig) throws IOException {
         validateScoringConfig(scoringConfig);
-        configObjectMapper.writerWithDefaultPrettyPrinter().writeValue(getConfigPath().toFile(), scoringConfig);
+        Path configPath = getConfigPath();
+        Path parent = configPath.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        configObjectMapper.writerWithDefaultPrettyPrinter().writeValue(configPath.toFile(), scoringConfig);
         return scoringConfig;
     }
 
     public ScoringBundle scoreResumes(Path resumeDir, Path outputDir, String jdText) throws IOException {
-        if (!Files.exists(getConfigPath())) {
-            throw new IOException("评分配置文件不存在：" + getConfigPath());
-        }
-
         Files.createDirectories(outputDir);
         Files.createDirectories(resumeDir);
 
@@ -467,7 +469,15 @@ public class ResumeScoringService {
     }
 
     private ScoringConfig loadConfig(Path configPath) throws IOException {
-        return configObjectMapper.readValue(Files.newBufferedReader(configPath, StandardCharsets.UTF_8), ScoringConfig.class);
+        if (configPath != null && Files.exists(configPath)) {
+            return configObjectMapper.readValue(Files.newBufferedReader(configPath, StandardCharsets.UTF_8), ScoringConfig.class);
+        }
+        try (InputStream inputStream = ResumeScoringService.class.getClassLoader().getResourceAsStream("scoring_config.json")) {
+            if (inputStream == null) {
+                throw new IOException("评分配置文件不存在：" + configPath + "，且 classpath:scoring_config.json 不存在。");
+            }
+            return configObjectMapper.readValue(inputStream, ScoringConfig.class);
+        }
     }
 
     private void validateScoringConfig(ScoringConfig scoringConfig) {
