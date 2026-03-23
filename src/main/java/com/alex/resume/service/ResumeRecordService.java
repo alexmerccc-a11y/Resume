@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -125,7 +126,13 @@ public class ResumeRecordService {
             list.add(item);
         }
 
-        return new PageResult<ResumeListItemVO>(safePageNum, safePageSize, resultPage.getTotal(), resultPage.getPages(), list);
+        return new PageResult<ResumeListItemVO>(
+                safePageNum,
+                safePageSize,
+                resultPage.getTotal(),
+                resultPage.getPages(),
+                list
+        );
     }
 
     @Transactional
@@ -182,8 +189,8 @@ public class ResumeRecordService {
         detail.setInterviewPriority(normalizeInterviewPriority(record.getInterviewPriority()));
         detail.setOverallLevel(normalizeOverallLevel(record.getOverallLevel()));
         detail.setOverallEvaluation(normalizeOverallEvaluation(record.getOverallEvaluation(), record.getScreeningConclusion()));
-        detail.setFitSummary(normalizeText(record.getFitSummary()));
-        detail.setCandidateComment(normalizeText(record.getCandidateComment()));
+        detail.setFitSummary(defaultText(record.getFitSummary()));
+        detail.setCandidateComment(defaultText(record.getCandidateComment()));
         detail.setWorkYears(record.getWorkYears());
         detail.setEducationContent(defaultText(record.getEducationContent()));
         detail.setExperienceContent(defaultText(record.getExperienceContent()));
@@ -191,7 +198,7 @@ public class ResumeRecordService {
         detail.setSkillsContent(defaultText(record.getSkillsContent()));
         detail.setCertificationsContent(defaultText(record.getCertificationsContent()));
         detail.setAchievementsContent(defaultText(record.getAchievementsContent()));
-        detail.setCandidateSnapshot(readMap(record.getCandidateSnapshotJson()));
+        detail.setCandidateSnapshot(sanitizeMap(readMap(record.getCandidateSnapshotJson())));
         detail.setHardRequirementChecks(readMapList(record.getHardRequirementChecksJson()));
         detail.setHighlights(sanitizeDisplayList(readStringList(record.getHighlightsJson())));
         detail.setRiskPoints(sanitizeDisplayList(readStringList(record.getRiskPointsJson())));
@@ -228,10 +235,10 @@ public class ResumeRecordService {
         for (ResumeDimensionScoreDO record : records) {
             ResumeDimensionScoreVO item = new ResumeDimensionScoreVO();
             item.setDimensionKey(record.getDimensionKey());
-            item.setDimensionLabel(normalizeText(record.getDimensionLabel()));
+            item.setDimensionLabel(defaultText(record.getDimensionLabel()));
             item.setWeight(record.getWeight());
             item.setScore(record.getScore());
-            item.setDetails(normalizeText(record.getDetails()));
+            item.setDetails(defaultText(record.getDetails()));
             result.add(item);
         }
         return result;
@@ -279,6 +286,9 @@ public class ResumeRecordService {
 
     private Map<String, Object> sanitizeMap(Map<String, Object> source) {
         Map<String, Object> sanitized = new LinkedHashMap<String, Object>();
+        if (source == null) {
+            return sanitized;
+        }
         for (Map.Entry<String, Object> entry : source.entrySet()) {
             String key = normalizeMapKey(entry.getKey());
             Object value = entry.getValue();
@@ -298,7 +308,7 @@ public class ResumeRecordService {
                     }
                 }
                 sanitized.put(key, list);
-            } else {
+            } else if (value != null) {
                 sanitized.put(key, value);
             }
         }
@@ -309,38 +319,45 @@ public class ResumeRecordService {
         if (!StringUtils.hasText(key)) {
             return key;
         }
-        if (key.contains("妯")) {
+        String normalized = key.trim();
+        if ("model".equalsIgnoreCase(normalized)) {
             return "模型";
         }
-        if (key.contains("璇")) {
+        if ("semanticScore".equalsIgnoreCase(normalized) || "semantic_score".equalsIgnoreCase(normalized)) {
             return "语义分";
         }
-        if (key.contains("鎬荤粨")) {
+        if ("summary".equalsIgnoreCase(normalized)) {
             return "总结";
         }
-        if (key.contains("椋庨櫓")) {
-            return "风险";
+        if ("fitSummary".equalsIgnoreCase(normalized) || "fit_summary".equalsIgnoreCase(normalized)) {
+            return "岗位匹配总结";
         }
-        if (key.contains("浼樺娍")) {
+        if ("strengths".equalsIgnoreCase(normalized)) {
             return "优势";
         }
-        if (key.contains("鎺ㄨ繘")) {
-            return "推进建议";
+        if ("risks".equalsIgnoreCase(normalized) || "risk".equalsIgnoreCase(normalized)) {
+            return "风险";
         }
-        if (key.contains("闈㈣瘯")) {
+        if ("suggestions".equalsIgnoreCase(normalized)) {
+            return "建议";
+        }
+        if ("interviewerFocus".equalsIgnoreCase(normalized) || "interviewer_focus".equalsIgnoreCase(normalized)) {
             return "面试关注项";
         }
-        if (key.contains("寤鸿杩介棶")) {
-            return "建议追问";
+        if ("interviewQuestions".equalsIgnoreCase(normalized) || "interview_questions".equalsIgnoreCase(normalized)) {
+            return "追问问题";
         }
-        if (key.contains("閿欒")) {
+        if ("error".equalsIgnoreCase(normalized) || "errorMessage".equalsIgnoreCase(normalized)) {
             return "错误";
         }
-        return key;
+        return normalized;
     }
 
     private List<String> sanitizeDisplayList(List<String> values) {
         List<String> sanitized = new ArrayList<String>();
+        if (values == null) {
+            return sanitized;
+        }
         for (String value : values) {
             String normalized = normalizeText(value);
             if (StringUtils.hasText(normalized)) {
@@ -382,32 +399,35 @@ public class ResumeRecordService {
         if (!StringUtils.hasText(value)) {
             return "暂不推进";
         }
-        if (value.contains("优先")) {
+        String lower = value.toLowerCase();
+        if (lower.contains("priority_interview") || lower.contains("priority interview") || value.contains("优先")) {
             return "优先约面";
         }
-        if (value.contains("建议") || value.contains("约面") || value.contains("面试")) {
+        if (lower.contains("recommend_interview") || lower.contains("recommend interview")
+                || value.contains("建议") || value.contains("约面") || value.contains("面试")) {
             return "建议约面";
         }
-        if (value.contains("备选")) {
+        if (lower.contains("backup") || value.contains("备选")) {
             return "进入备选";
         }
-        if (isCorruptedText(value)) {
+        if (lower.contains("do_not_proceed") || lower.contains("do not proceed") || value.contains("暂不")) {
             return "暂不推进";
         }
-        return value;
+        return isCorruptedText(value) ? "暂不推进" : value;
     }
 
     private String normalizeRiskLevel(String value) {
         if (!StringUtils.hasText(value)) {
             return "--";
         }
-        if (value.contains("高")) {
+        String lower = value.toLowerCase();
+        if ("high".equals(lower) || value.contains("高")) {
             return "高";
         }
-        if (value.contains("中")) {
+        if ("medium".equals(lower) || "mid".equals(lower) || value.contains("中")) {
             return "中";
         }
-        if (value.contains("低")) {
+        if ("low".equals(lower) || value.contains("低")) {
             return "低";
         }
         return isCorruptedText(value) ? "--" : value;
@@ -417,13 +437,14 @@ public class ResumeRecordService {
         if (!StringUtils.hasText(value)) {
             return "--";
         }
-        if (value.contains("高")) {
+        String lower = value.toLowerCase();
+        if ("high".equals(lower) || value.contains("高")) {
             return "高";
         }
-        if (value.contains("中")) {
+        if ("medium".equals(lower) || "mid".equals(lower) || value.contains("中")) {
             return "中";
         }
-        if (value.contains("低")) {
+        if ("low".equals(lower) || value.contains("低")) {
             return "低";
         }
         return isCorruptedText(value) ? "--" : value;
@@ -455,15 +476,15 @@ public class ResumeRecordService {
         }
         String normalizedRecommendation = normalizeRecommendationLabel(recommendation);
         if ("优先约面".equals(normalizedRecommendation)) {
-            return "当前简历信息完整、关键经历较清晰，建议优先安排完整面试，重点核验项目深度与业务结果。";
+            return "当前简历信息较完整，经历和岗位匹配度较高，建议优先安排完整面试。";
         }
         if ("建议约面".equals(normalizedRecommendation)) {
-            return "当前简历已经具备进入面试的基础，建议安排面试进一步核验项目真实性、技术深度和岗位匹配度。";
+            return "当前简历具备进入面试的基础，建议通过面试进一步核验项目深度和岗位匹配度。";
         }
         if ("进入备选".equals(normalizedRecommendation)) {
-            return "当前简历具备部分匹配信号，但亮点不够集中，建议放入备选池，结合岗位紧急度再决定是否推进。";
+            return "当前简历具备部分匹配信号，但亮点不够集中，建议先放入备选池。";
         }
-        return "当前简历中的有效信号不足以支撑面试优先级，暂不建议投入完整面试时段。";
+        return "当前简历中的有效信息不足以支撑面试优先级，建议暂不推进。";
     }
 
     private String normalizeText(String value) {
@@ -478,12 +499,13 @@ public class ResumeRecordService {
             return false;
         }
         return value.contains("???")
-                || value.contains("鏈")
-                || value.contains("鍒")
-                || value.contains("绛")
-                || value.contains("椋")
-                || value.contains("璇")
-                || value.contains("浼")
-                || value.contains("闈");
+                || value.contains("�")
+                || value.contains("鏈")
+                || value.contains("浼樺")
+                || value.contains("寤鸿")
+                || value.contains("鏆備")
+                || value.contains("楂?")
+                || value.contains("涓?")
+                || value.contains("浣?");
     }
 }

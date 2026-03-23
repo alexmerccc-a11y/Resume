@@ -47,7 +47,7 @@ spark:
 
 volcengine:
   endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
-  model: doubao-1-5-pro-32k-250115
+  model: doubao-seed-2-0-mini-260215
   api-key: e6e42483-7397-4a94-9a8f-82392c2ff0fc
   temperature: 0.1
   max-tokens: 4096

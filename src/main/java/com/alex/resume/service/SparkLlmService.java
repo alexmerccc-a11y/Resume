@@ -6,6 +6,16 @@ import com.alex.resume.config.VolcengineProperties;
 import com.alex.resume.model.LlmEvaluation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.volcengine.ark.runtime.model.responses.content.InputContentItem;
+import com.volcengine.ark.runtime.model.responses.content.InputContentItemFile;
+import com.volcengine.ark.runtime.model.responses.content.InputContentItemText;
+import com.volcengine.ark.runtime.model.responses.item.InputItem;
+import com.volcengine.ark.runtime.model.responses.item.ItemEasyMessage;
+import com.volcengine.ark.runtime.model.responses.item.MessageContent;
+import com.volcengine.ark.runtime.model.responses.request.CreateResponsesRequest;
+import com.volcengine.ark.runtime.model.responses.request.ResponsesInput;
+import com.volcengine.ark.runtime.model.responses.response.ResponseObject;
+import com.volcengine.ark.runtime.service.ArkService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -20,6 +30,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +43,7 @@ public class SparkLlmService {
     private static final Logger log = LoggerFactory.getLogger(SparkLlmService.class);
     private static final String PROVIDER_SPARK = "spark";
     private static final String PROVIDER_VOLCENGINE = "volcengine";
+    private static final String DEFAULT_VOLCENGINE_RESPONSES_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 
     private final LlmProperties llmProperties;
     private final SparkProperties sparkProperties;
@@ -63,12 +75,8 @@ public class SparkLlmService {
     public LlmEvaluation evaluateResume(String resumeText, String jdText, double ruleTotalScore) {
         String provider = resolveProvider();
         if (!isConfigured()) {
-            log.warn(
-                    "跳过大模型评分：未配置鉴权信息或模型信息。provider={}, model={}, endpoint={}",
-                    provider,
-                    getActiveModel(),
-                    getActiveEndpoint()
-            );
+            log.warn("跳过大模型评分：未配置鉴权信息。provider={}, model={}, endpoint={}",
+                    provider, getActiveModel(), getActiveEndpoint());
             return unavailable(provider, "未配置大模型鉴权信息或模型信息，已跳过大模型评分。");
         }
 
@@ -77,16 +85,14 @@ public class SparkLlmService {
         try {
             String prompt = buildPrompt(resumeText, jdText, ruleTotalScore);
             String requestBody = buildRequestBody(provider, prompt);
-            log.info(
-                    "开始调用大模型。provider={}, model={}, endpoint={}, ruleScore={}, resumeLength={}, jdLength={}, promptLength={}",
+            log.info("开始调用大模型。provider={}, model={}, endpoint={}, ruleScore={}, resumeLength={}, jdLength={}, promptLength={}",
                     provider,
                     getActiveModel(),
                     getActiveEndpoint(),
                     String.format(Locale.ROOT, "%.2f", ruleTotalScore),
                     resumeText == null ? 0 : resumeText.length(),
                     jdText == null ? 0 : jdText.length(),
-                    prompt.length()
-            );
+                    prompt.length());
 
             connection = (HttpURLConnection) new URL(getActiveEndpoint()).openConnection();
             connection.setRequestMethod("POST");
@@ -104,45 +110,27 @@ public class SparkLlmService {
             int statusCode = connection.getResponseCode();
             String responseBody = readResponseBody(connection, statusCode);
             long elapsedMs = System.currentTimeMillis() - startMillis;
-            log.info(
-                    "大模型响应完成。provider={}, model={}, status={}, elapsedMs={}, responseLength={}",
-                    provider,
-                    getActiveModel(),
-                    statusCode,
-                    elapsedMs,
-                    responseBody == null ? 0 : responseBody.length()
-            );
+            log.info("大模型响应完成。provider={}, model={}, status={}, elapsedMs={}, responseLength={}",
+                    provider, getActiveModel(), statusCode, elapsedMs, responseBody == null ? 0 : responseBody.length());
 
             if (statusCode < 200 || statusCode >= 300) {
-                log.warn(
-                        "大模型调用失败。provider={}, status={}, bodySnippet={}",
-                        provider,
-                        statusCode,
-                        abbreviate(responseBody, 300)
-                );
+                log.warn("大模型调用失败。provider={}, status={}, bodySnippet={}",
+                        provider, statusCode, abbreviate(responseBody, 300));
                 return unavailable(provider, "大模型调用失败，HTTP 状态码：" + statusCode);
             }
 
-            LlmEvaluation evaluation = parseResponse(provider, responseBody);
-            log.info(
-                    "大模型解析成功。provider={}, semanticScore={}, recommendation={}, summary={}",
+            LlmEvaluation evaluation = parseTextResponse(provider, responseBody);
+            log.info("大模型解析成功。provider={}, available={}, semanticScore={}, recommendation={}, summary={}",
                     provider,
+                    evaluation.available(),
                     String.format(Locale.ROOT, "%.2f", evaluation.semanticScore()),
                     evaluation.recommendation(),
-                    abbreviate(evaluation.summary(), 120)
-            );
+                    abbreviate(evaluation.summary(), 120));
             return evaluation;
         } catch (Exception ex) {
             long elapsedMs = System.currentTimeMillis() - startMillis;
-            log.error(
-                    "大模型调用异常。provider={}, model={}, endpoint={}, elapsedMs={}, message={}",
-                    provider,
-                    getActiveModel(),
-                    getActiveEndpoint(),
-                    elapsedMs,
-                    ex.getMessage(),
-                    ex
-            );
+            log.error("大模型调用异常。provider={}, model={}, endpoint={}, elapsedMs={}, message={}",
+                    provider, getActiveModel(), getActiveEndpoint(), elapsedMs, ex.getMessage(), ex);
             return unavailable(provider, "大模型调用异常：" + ex.getMessage());
         } finally {
             if (connection != null) {
@@ -151,28 +139,194 @@ public class SparkLlmService {
         }
     }
 
-    private String readResponseBody(HttpURLConnection connection, int statusCode) throws IOException {
-        InputStream inputStream = statusCode >= 200 && statusCode < 300
-                ? connection.getInputStream()
-                : connection.getErrorStream();
-        if (inputStream == null) {
-            return "";
+    public LlmEvaluation evaluateResumePdf(byte[] pdfBytes, String fileName, String jdText) {
+        String provider = resolveProvider();
+        if (!PROVIDER_VOLCENGINE.equals(provider)) {
+            return unavailable(provider, "当前仅火山引擎支持 PDF 文件直读理解。");
+        }
+        if (!isConfigured()) {
+            return unavailable(provider, "未配置火山模型的 API Key 或模型标识。");
+        }
+        if (pdfBytes == null || pdfBytes.length == 0) {
+            return unavailable(provider, "PDF 文件内容为空。");
         }
 
-        BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
-        StringBuilder builder = new StringBuilder();
-        String line;
-        while ((line = reader.readLine()) != null) {
-            builder.append(line);
+        long startMillis = System.currentTimeMillis();
+        ArkService arkService = null;
+        try {
+            arkService = ArkService.builder()
+                    .apiKey(resolveAuthorizationCredential(provider))
+                    .baseUrl(resolveVolcengineResponsesBaseUrl())
+                    .build();
+
+            CreateResponsesRequest request = buildPdfResponsesRequest(pdfBytes, fileName, jdText);
+            log.info("开始调用 PDF 文件理解模型。provider={}, model={}, baseUrl={}, fileName={}, fileSize={}, maxTokens={}",
+                    provider,
+                    getActiveModel(),
+                    resolveVolcengineResponsesBaseUrl(),
+                    StringUtils.hasText(fileName) ? fileName : "resume.pdf",
+                    pdfBytes.length,
+                    getActiveMaxTokens());
+
+            ResponseObject response = arkService.createResponse(request);
+            String responseBody = objectMapper.writeValueAsString(response);
+            long elapsedMs = System.currentTimeMillis() - startMillis;
+            String status = response == null ? "" : response.getStatus();
+            log.info("PDF 文件理解响应完成。provider={}, model={}, status={}, elapsedMs={}, responseLength={}",
+                    provider,
+                    getActiveModel(),
+                    status,
+                    elapsedMs,
+                    responseBody == null ? 0 : responseBody.length());
+
+            if (response == null) {
+                return unavailable(provider, "PDF 文件理解接口返回为空。");
+            }
+            if (response.getError() != null) {
+                log.warn("PDF 文件理解调用失败。provider={}, status={}, bodySnippet={}",
+                        provider, status, abbreviate(responseBody, 300));
+                return unavailable(provider, buildPdfModelErrorMessage(response.getError().getMessage()));
+            }
+
+            JsonNode root = objectMapper.readTree(responseBody);
+            String extractedContent = extractResponsesText(root);
+            log.info("PDF 文件理解返回内容摘要。provider={}, model={}, status={}, hasStructuredText={}, contentSnippet={}, responseSnippet={}",
+                    provider,
+                    getActiveModel(),
+                    status,
+                    StringUtils.hasText(extractedContent),
+                    abbreviate(extractedContent, 240),
+                    abbreviate(responseBody, 300));
+
+            LlmEvaluation evaluation = parsePdfResponse(provider, responseBody);
+            log.info("PDF 文件理解解析完成。provider={}, available={}, semanticScore={}, candidateName={}, extractedTextLength={}, errorMessage={}",
+                    provider,
+                    evaluation.available(),
+                    String.format(Locale.ROOT, "%.2f", evaluation.semanticScore()),
+                    evaluation.candidateName(),
+                    evaluation.extractedText() == null ? 0 : evaluation.extractedText().length(),
+                    evaluation.errorMessage());
+            return evaluation;
+        } catch (Exception ex) {
+            long elapsedMs = System.currentTimeMillis() - startMillis;
+            log.error("PDF 文件理解异常。provider={}, model={}, elapsedMs={}, message={}",
+                    provider, getActiveModel(), elapsedMs, ex.getMessage(), ex);
+            return unavailable(provider, buildPdfModelErrorMessage(ex.getMessage()));
+        } finally {
+            if (arkService != null) {
+                arkService.shutdownExecutor();
+            }
         }
-        reader.close();
-        return builder.toString();
+    }
+
+    public Map<String, Object> probeResponsesText(String prompt) {
+        String provider = resolveProvider();
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("success", Boolean.FALSE);
+        result.put("provider", provider);
+        result.put("model", getActiveModel());
+        result.put("baseUrl", resolveVolcengineResponsesBaseUrl());
+
+        if (!PROVIDER_VOLCENGINE.equals(provider)) {
+            result.put("message", "当前仅火山引擎支持 Responses 探针。");
+            return result;
+        }
+        if (!isConfigured()) {
+            result.put("message", "未配置火山模型 API Key 或模型标识。");
+            return result;
+        }
+
+        ArkService arkService = null;
+        long startMillis = System.currentTimeMillis();
+        try {
+            arkService = ArkService.builder()
+                    .apiKey(resolveAuthorizationCredential(provider))
+                    .baseUrl(resolveVolcengineResponsesBaseUrl())
+                    .build();
+
+            InputContentItemText textItem = new InputContentItemText();
+            textItem.setText(StringUtils.hasText(prompt) ? prompt : "请只返回 ok");
+
+            List<InputContentItem> contentItems = new ArrayList<InputContentItem>();
+            contentItems.add(textItem);
+
+            MessageContent messageContent = new MessageContent();
+            messageContent.setListValue(contentItems);
+
+            ItemEasyMessage userMessage = new ItemEasyMessage();
+            userMessage.setRole("user");
+            userMessage.setContent(messageContent);
+
+            List<InputItem> inputItems = new ArrayList<InputItem>();
+            inputItems.add(userMessage);
+
+            ResponsesInput input = new ResponsesInput();
+            input.setListValue(inputItems);
+
+            CreateResponsesRequest request = new CreateResponsesRequest();
+            request.setModel(getActiveModel());
+            request.setInput(input);
+            request.setMaxOutputTokens(Long.valueOf(256));
+            request.setTemperature(Double.valueOf(0.1));
+            request.setStore(Boolean.FALSE);
+
+            log.info("开始执行 Responses 文本探针。provider={}, model={}, baseUrl={}",
+                    provider, getActiveModel(), resolveVolcengineResponsesBaseUrl());
+
+            ResponseObject response = arkService.createResponse(request);
+            String responseBody = objectMapper.writeValueAsString(response);
+            JsonNode root = objectMapper.readTree(responseBody);
+            String content = extractResponsesText(root);
+            long elapsedMs = System.currentTimeMillis() - startMillis;
+
+            result.put("success", response != null && response.getError() == null);
+            result.put("status", response == null ? "" : response.getStatus());
+            result.put("elapsedMs", Long.valueOf(elapsedMs));
+            result.put("content", content);
+            result.put("responseSnippet", abbreviate(responseBody, 300));
+            result.put("message", response != null && response.getError() != null
+                    ? response.getError().getMessage()
+                    : "Responses 文本探针调用成功。");
+
+            log.info("Responses 文本探针完成。provider={}, model={}, success={}, elapsedMs={}, contentSnippet={}",
+                    provider, getActiveModel(), result.get("success"), elapsedMs, abbreviate(content, 120));
+            return result;
+        } catch (Exception ex) {
+            long elapsedMs = System.currentTimeMillis() - startMillis;
+            log.error("Responses 文本探针异常。provider={}, model={}, elapsedMs={}, message={}",
+                    provider, getActiveModel(), elapsedMs, ex.getMessage(), ex);
+            result.put("elapsedMs", Long.valueOf(elapsedMs));
+            result.put("message", ex.getMessage());
+            return result;
+        } finally {
+            if (arkService != null) {
+                arkService.shutdownExecutor();
+            }
+        }
+    }
+
+    public Map<String, Object> probeResponsesPdf(byte[] pdfBytes, String fileName) {
+        LlmEvaluation evaluation = evaluateResumePdf(pdfBytes, fileName, "");
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("provider", resolveProvider());
+        result.put("model", getActiveModel());
+        result.put("success", evaluation != null && evaluation.available());
+        result.put("candidateName", evaluation == null ? "" : evaluation.candidateName());
+        result.put("phone", evaluation == null ? "" : evaluation.phone());
+        result.put("email", evaluation == null ? "" : evaluation.email());
+        result.put("educationDegree", evaluation == null ? "" : evaluation.educationDegree());
+        result.put("schoolName", evaluation == null ? "" : evaluation.schoolName());
+        result.put("semanticScore", evaluation == null ? Double.valueOf(0.0) : Double.valueOf(evaluation.semanticScore()));
+        result.put("summary", evaluation == null ? "" : evaluation.summary());
+        result.put("errorMessage", evaluation == null ? "LlmEvaluation 为空" : evaluation.errorMessage());
+        result.put("rawContentSnippet", evaluation == null ? "" : abbreviate(evaluation.rawContent(), 300));
+        return result;
     }
 
     private String resolveProvider() {
-        String configuredProvider = llmProperties.getProvider();
-        if (StringUtils.hasText(configuredProvider)) {
-            return normalizeProvider(configuredProvider);
+        String configured = normalizeProvider(llmProperties.getProvider());
+        if (StringUtils.hasText(configured)) {
+            return configured;
         }
         if (StringUtils.hasText(volcengineProperties.getApiKey()) && StringUtils.hasText(volcengineProperties.getModel())) {
             return PROVIDER_VOLCENGINE;
@@ -181,94 +335,203 @@ public class SparkLlmService {
     }
 
     private String normalizeProvider(String provider) {
-        String normalized = provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT);
-        if ("volc".equals(normalized) || "ark".equals(normalized) || "volcano".equals(normalized) || PROVIDER_VOLCENGINE.equals(normalized)) {
+        if (!StringUtils.hasText(provider)) {
+            return "";
+        }
+        String normalized = provider.trim().toLowerCase(Locale.ROOT);
+        if (normalized.contains("volc")) {
             return PROVIDER_VOLCENGINE;
         }
-        return PROVIDER_SPARK;
+        if (normalized.contains("spark")) {
+            return PROVIDER_SPARK;
+        }
+        return normalized;
     }
 
     private String getActiveEndpoint() {
         if (PROVIDER_VOLCENGINE.equals(resolveProvider())) {
-            return volcengineProperties.getEndpoint();
+            return StringUtils.hasText(volcengineProperties.getEndpoint())
+                    ? volcengineProperties.getEndpoint()
+                    : "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
         }
         return sparkProperties.getEndpoint();
     }
 
     private String getActiveModel() {
-        if (PROVIDER_VOLCENGINE.equals(resolveProvider())) {
-            return volcengineProperties.getModel();
-        }
-        return sparkProperties.getModel();
+        return PROVIDER_VOLCENGINE.equals(resolveProvider()) ? volcengineProperties.getModel() : sparkProperties.getModel();
     }
 
     private int getActiveTimeoutSeconds() {
-        if (PROVIDER_VOLCENGINE.equals(resolveProvider())) {
-            return safeInt(volcengineProperties.getTimeoutSeconds(), 60);
-        }
-        return safeInt(sparkProperties.getTimeoutSeconds(), 60);
+        Integer timeout = PROVIDER_VOLCENGINE.equals(resolveProvider())
+                ? volcengineProperties.getTimeoutSeconds()
+                : sparkProperties.getTimeoutSeconds();
+        return safeInt(timeout, 60);
     }
 
     private int getActiveMaxTokens() {
-        if (PROVIDER_VOLCENGINE.equals(resolveProvider())) {
-            return safeInt(volcengineProperties.getMaxTokens(), 4096);
-        }
-        return safeInt(sparkProperties.getMaxTokens(), 4096);
+        Integer maxTokens = PROVIDER_VOLCENGINE.equals(resolveProvider())
+                ? volcengineProperties.getMaxTokens()
+                : sparkProperties.getMaxTokens();
+        return safeInt(maxTokens, 4096);
     }
 
     private double getActiveTemperature() {
-        if (PROVIDER_VOLCENGINE.equals(resolveProvider())) {
-            return safeDouble(volcengineProperties.getTemperature(), 0.1);
-        }
-        return safeDouble(sparkProperties.getTemperature(), 0.1);
+        Double temperature = PROVIDER_VOLCENGINE.equals(resolveProvider())
+                ? volcengineProperties.getTemperature()
+                : sparkProperties.getTemperature();
+        return safeDouble(temperature, 0.1D);
     }
 
     private String resolveAuthorizationCredential(String provider) {
         if (PROVIDER_VOLCENGINE.equals(provider)) {
-            return volcengineProperties.getApiKey().trim();
+            return volcengineProperties.getApiKey();
         }
         if (StringUtils.hasText(sparkProperties.getApiPassword())) {
-            return sparkProperties.getApiPassword().trim();
+            return sparkProperties.getApiPassword();
         }
-        return sparkProperties.getApiKey().trim() + ":" + sparkProperties.getApiSecret().trim();
+        return sparkProperties.getApiKey();
+    }
+
+    private String resolveVolcengineResponsesBaseUrl() {
+        String endpoint = volcengineProperties.getEndpoint();
+        if (!StringUtils.hasText(endpoint)) {
+            return DEFAULT_VOLCENGINE_RESPONSES_BASE_URL;
+        }
+        String normalized = endpoint.trim();
+        if (normalized.endsWith("/chat/completions")) {
+            return normalized.substring(0, normalized.length() - "/chat/completions".length());
+        }
+        if (normalized.endsWith("/responses")) {
+            return normalized.substring(0, normalized.length() - "/responses".length());
+        }
+        if (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.endsWith("/api/v3")) {
+            return normalized;
+        }
+        return DEFAULT_VOLCENGINE_RESPONSES_BASE_URL;
     }
 
     private String buildPrompt(String resumeText, String jdText, double ruleTotalScore) {
         String clippedResume = clipText(resumeText, 12000);
         String clippedJd = clipText(jdText, 3000);
         StringBuilder builder = new StringBuilder();
-        builder.append("你是一名资深招聘顾问和业务面试官，现在要帮助面试官快速筛选简历。\n");
-        builder.append("请基于简历内容与岗位JD，从“是否值得进入面试、面试时该重点核验什么”两个目标出发，对候选人进行语义化评估。\n");
-        builder.append("请重点判断：\n");
-        builder.append("1. 真实岗位匹配度，而不仅仅是关键词命中\n");
-        builder.append("2. 项目经验、业务场景和成果含金量\n");
-        builder.append("3. 技能表达是否具体、可信，是否足以支撑面试推进\n");
-        builder.append("4. 简历是否存在信息缺失、表述空泛、夸大或无法验证的风险\n");
-        builder.append("5. 面试官应该优先追问哪些问题，才能快速验证候选人的真实水平\n");
-        builder.append("你必须只输出严格 JSON，不要输出 markdown，不要输出代码块，不要补充额外解释。\n");
-        builder.append("JSON 结构如下：\n");
+        builder.append("你是一名资深招聘顾问和业务面试官，请结合岗位 JD 与候选人简历，为面试官输出结构化筛选结论。\n");
+        builder.append("只输出严格 JSON，不要输出 markdown 或解释。\n");
         builder.append("{\n");
-        builder.append("  \"semantic_score\": 0-100 的数字,\n");
-        builder.append("  \"summary\": \"一到两句整体评价，站在面试官筛选视角\",\n");
+        builder.append("  \"semantic_score\": 0-100,\n");
+        builder.append("  \"dimension_scores\": {\n");
+        builder.append("    \"education\": 0-100,\n");
+        builder.append("    \"experience\": 0-100,\n");
+        builder.append("    \"skills\": 0-100,\n");
+        builder.append("    \"projects\": 0-100,\n");
+        builder.append("    \"certifications\": 0-100,\n");
+        builder.append("    \"achievements\": 0-100,\n");
+        builder.append("    \"completeness\": 0-100,\n");
+        builder.append("    \"job_match\": 0-100\n");
+        builder.append("  },\n");
+        builder.append("  \"summary\": \"一句整体评价\",\n");
         builder.append("  \"fit_summary\": \"一句岗位匹配总结\",\n");
-        builder.append("  \"strengths\": [\"优势1\",\"优势2\",\"优势3\"],\n");
-        builder.append("  \"risks\": [\"风险1\",\"风险2\",\"风险3\"],\n");
-        builder.append("  \"suggestions\": [\"推进建议1\",\"推进建议2\",\"推进建议3\"],\n");
-        builder.append("  \"interviewer_focus\": [\"面试关注点1\",\"面试关注点2\",\"面试关注点3\"],\n");
-        builder.append("  \"interview_questions\": [\"追问问题1\",\"追问问题2\",\"追问问题3\",\"追问问题4\"],\n");
-        builder.append("  \"recommendation\": \"优先约面/建议约面/进入备选/暂不推进 四选一\",\n");
-        builder.append("  \"reasoning\": \"简要说明为什么给出这个分数和结论\"\n");
+        builder.append("  \"strengths\": [\"优势1\", \"优势2\"],\n");
+        builder.append("  \"risks\": [\"风险1\", \"风险2\"],\n");
+        builder.append("  \"suggestions\": [\"推进建议1\", \"推进建议2\"],\n");
+        builder.append("  \"interviewer_focus\": [\"面试关注点1\", \"面试关注点2\"],\n");
+        builder.append("  \"interview_questions\": [\"追问问题1\", \"追问问题2\"],\n");
+        builder.append("  \"recommendation\": \"优先约面/建议约面/进入备选/暂不推进\",\n");
+        builder.append("  \"reasoning\": \"给出该结论的原因\"\n");
         builder.append("}\n\n");
-        builder.append("补充要求：\n");
-        builder.append("- 分数必须保守、客观\n");
-        builder.append("- 如果 JD 为空，也要仅依据简历内容评分\n");
-        builder.append("- strengths、risks、suggestions、interviewer_focus 尽量各返回 2 到 4 条\n");
-        builder.append("- interview_questions 尽量返回 3 到 4 条\n");
-        builder.append("- recommendation 必须站在“是否值得投入面试时间”的角度判断\n\n");
         builder.append("规则系统当前总分参考：").append(String.format(Locale.ROOT, "%.2f", ruleTotalScore)).append("\n");
-        builder.append("岗位JD：\n").append(clippedJd).append("\n\n");
+        builder.append("岗位 JD：\n").append(clippedJd).append("\n\n");
         builder.append("简历文本：\n").append(clippedResume);
         return builder.toString();
+    }
+
+    private String buildPdfAnalysisPrompt(String jdText) {
+        String clippedJd = clipText(jdText, 1200);
+        StringBuilder builder = new StringBuilder();
+        builder.append("请直接阅读上传的 PDF 简历，并只返回严格 JSON，不要输出解释、Markdown 或代码块。\n");
+        builder.append("所有面向人阅读的字符串字段必须使用简体中文回答，包括 education_degree、school_level、summary、fit_summary、strengths、risks、suggestions、interviewer_focus、interview_questions、recommendation、reasoning。\n");
+        builder.append("如果字段无法确认，返回空字符串或 0。\n");
+        builder.append("请控制输出长度，避免截断：sections 下每个字段最多 160 字；extracted_text 最多 500 字；strengths、risks、suggestions、interviewer_focus、interview_questions 各最多 3 条，每条最多 30 字；summary、fit_summary、reasoning 各最多 60 字。\n");
+        builder.append("JSON schema: ");
+        builder.append("{");
+        builder.append("\"candidate_name\":\"\",");
+        builder.append("\"phone\":\"\",");
+        builder.append("\"email\":\"\",");
+        builder.append("\"education_degree\":\"大专/学士/硕士/博士/\",");
+        builder.append("\"school_name\":\"\",");
+        builder.append("\"school_level\":\"双一流/985/211/普通院校\",");
+        builder.append("\"work_years\":0,");
+        builder.append("\"sections\":{");
+        builder.append("\"education\":\"\",");
+        builder.append("\"experience\":\"\",");
+        builder.append("\"projects\":\"\",");
+        builder.append("\"skills\":\"\",");
+        builder.append("\"certifications\":\"\",");
+        builder.append("\"achievements\":\"\"");
+        builder.append("},");
+        builder.append("\"extracted_text\":\"\",");
+        builder.append("\"semantic_score\":0,");
+        builder.append("\"dimension_scores\":{");
+        builder.append("\"education\":0,");
+        builder.append("\"experience\":0,");
+        builder.append("\"skills\":0,");
+        builder.append("\"projects\":0,");
+        builder.append("\"certifications\":0,");
+        builder.append("\"achievements\":0,");
+        builder.append("\"completeness\":0,");
+        builder.append("\"job_match\":0");
+        builder.append("},");
+        builder.append("\"summary\":\"\",");
+        builder.append("\"fit_summary\":\"\",");
+        builder.append("\"strengths\":[\"\"],");
+        builder.append("\"risks\":[\"\"],");
+        builder.append("\"suggestions\":[\"\"],");
+        builder.append("\"interviewer_focus\":[\"\"],");
+        builder.append("\"interview_questions\":[\"\"],");
+        builder.append("\"recommendation\":\"优先约面/建议约面/进入备选/暂不推进\",");
+        builder.append("\"reasoning\":\"\"");
+        builder.append("}. ");
+        if (StringUtils.hasText(clippedJd)) {
+            builder.append("岗位 JD：").append(clippedJd).append(" ");
+        }
+        builder.append("请重点提取姓名、联系方式、学历、学校、工作经历、项目经历、技能、风险和筛选建议。");
+        return builder.toString();
+    }
+
+    private CreateResponsesRequest buildPdfResponsesRequest(byte[] pdfBytes, String fileName, String jdText) {
+        InputContentItemFile fileItem = new InputContentItemFile();
+        fileItem.setFileName(StringUtils.hasText(fileName) ? fileName : "resume.pdf");
+        fileItem.setFileData("data:application/pdf;base64," + Base64.getEncoder().encodeToString(pdfBytes));
+
+        InputContentItemText textItem = new InputContentItemText();
+        textItem.setText(buildPdfAnalysisPrompt(jdText));
+
+        List<InputContentItem> contentItems = new ArrayList<InputContentItem>();
+        contentItems.add(fileItem);
+        contentItems.add(textItem);
+
+        MessageContent messageContent = new MessageContent();
+        messageContent.setListValue(contentItems);
+
+        ItemEasyMessage userMessage = new ItemEasyMessage();
+        userMessage.setRole("user");
+        userMessage.setContent(messageContent);
+
+        List<InputItem> inputItems = new ArrayList<InputItem>();
+        inputItems.add(userMessage);
+
+        ResponsesInput input = new ResponsesInput();
+        input.setListValue(inputItems);
+
+        CreateResponsesRequest request = new CreateResponsesRequest();
+        request.setModel(getActiveModel());
+        request.setInput(input);
+        request.setMaxOutputTokens(Long.valueOf(getActiveMaxTokens()));
+        request.setTemperature(Double.valueOf(Math.min(getActiveTemperature(), 0.3D)));
+        request.setStore(Boolean.FALSE);
+        return request;
     }
 
     private String buildRequestBody(String provider, String prompt) throws IOException {
@@ -296,8 +559,24 @@ public class SparkLlmService {
         return objectMapper.writeValueAsString(payload);
     }
 
-    private LlmEvaluation parseResponse(String provider, String body) throws IOException {
+    private String readResponseBody(HttpURLConnection connection, int statusCode) throws IOException {
+        InputStream stream = statusCode >= 200 && statusCode < 300 ? connection.getInputStream() : connection.getErrorStream();
+        if (stream == null) {
+            return "";
+        }
+        BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        StringBuilder builder = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            builder.append(line);
+        }
+        reader.close();
+        return builder.toString();
+    }
+
+    private LlmEvaluation parseTextResponse(String provider, String body) throws IOException {
         JsonNode root = objectMapper.readTree(body);
+        long[] usage = readChatUsage(root);
         JsonNode contentNode = root.path("choices").isArray() && root.path("choices").size() > 0
                 ? root.path("choices").get(0).path("message").path("content")
                 : null;
@@ -308,29 +587,191 @@ public class SparkLlmService {
 
         String jsonContent = extractJson(content);
         JsonNode llmNode = objectMapper.readTree(jsonContent);
-        double semanticScore = llmNode.path("semantic_score").asDouble(0.0);
-        String summary = llmNode.path("summary").asText("");
-        String fitSummary = llmNode.path("fit_summary").asText("");
-        String reasoning = llmNode.path("reasoning").asText("");
-        String recommendation = llmNode.path("recommendation").asText("");
-
         return new LlmEvaluation(
                 true,
-                semanticScore,
-                summary,
-                fitSummary,
+                normalizeModelScore(llmNode.path("semantic_score").asDouble(0.0)),
+                readDimensionScores(llmNode.path("dimension_scores")),
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                0.0,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                llmNode.path("summary").asText(""),
+                llmNode.path("fit_summary").asText(""),
                 readStringArray(llmNode.path("strengths")),
                 readStringArray(llmNode.path("risks")),
                 readStringArray(llmNode.path("suggestions")),
                 readStringArray(llmNode.path("interviewer_focus")),
                 readStringArray(llmNode.path("interview_questions")),
-                recommendation,
-                reasoning,
+                llmNode.path("recommendation").asText(""),
+                llmNode.path("reasoning").asText(""),
                 content,
                 provider,
                 getActiveModel(),
-                null
+                null,
+                usage[0],
+                usage[1],
+                usage[2]
         );
+    }
+
+    private LlmEvaluation parsePdfResponse(String provider, String body) throws IOException {
+        JsonNode root = objectMapper.readTree(body);
+        long[] usage = readResponsesUsage(root);
+        String content = extractResponsesText(root);
+        if (!StringUtils.hasText(content)) {
+            return unavailable(provider, buildIncompletePdfResponseMessage(root));
+        }
+
+        String jsonContent = extractJson(content);
+        JsonNode llmNode;
+        try {
+            llmNode = objectMapper.readTree(jsonContent);
+        } catch (Exception ex) {
+            try {
+                llmNode = objectMapper.readTree(repairJsonContent(jsonContent));
+            } catch (Exception innerEx) {
+                return unavailable(provider, "文件理解模型返回了文本，但不是可解析的 JSON。内容片段：" + abbreviate(content, 200));
+            }
+        }
+
+
+        JsonNode sectionsNode = llmNode.path("sections");
+        LlmEvaluation evaluation = new LlmEvaluation(
+                true,
+                normalizeModelScore(llmNode.path("semantic_score").asDouble(0.0)),
+                readDimensionScores(llmNode.path("dimension_scores")),
+                llmNode.path("candidate_name").asText(""),
+                llmNode.path("phone").asText(""),
+                llmNode.path("email").asText(""),
+                llmNode.path("education_degree").asText(""),
+                llmNode.path("school_name").asText(""),
+                llmNode.path("school_level").asText(""),
+                llmNode.path("work_years").asDouble(0.0),
+                sectionsNode.path("education").asText(""),
+                sectionsNode.path("experience").asText(""),
+                sectionsNode.path("projects").asText(""),
+                sectionsNode.path("skills").asText(""),
+                sectionsNode.path("certifications").asText(""),
+                sectionsNode.path("achievements").asText(""),
+                llmNode.path("extracted_text").asText(""),
+                llmNode.path("summary").asText(""),
+                llmNode.path("fit_summary").asText(""),
+                readStringArray(llmNode.path("strengths")),
+                readStringArray(llmNode.path("risks")),
+                readStringArray(llmNode.path("suggestions")),
+                readStringArray(llmNode.path("interviewer_focus")),
+                readStringArray(llmNode.path("interview_questions")),
+                llmNode.path("recommendation").asText(""),
+                llmNode.path("reasoning").asText(""),
+                content,
+                provider,
+                getActiveModel(),
+                null,
+                usage[0],
+                usage[1],
+                usage[2]
+        );
+        if (!hasMeaningfulPdfExtraction(evaluation)) {
+            return unavailable(provider, buildIncompletePdfResponseMessage(root));
+        }
+        return evaluation;
+    }
+
+    private String extractResponsesText(JsonNode root) {
+        JsonNode outputText = root.path("output_text");
+        if (outputText != null) {
+            if (outputText.isTextual() && StringUtils.hasText(outputText.asText())) {
+                return outputText.asText();
+            }
+            if (outputText.isArray()) {
+                StringBuilder builder = new StringBuilder();
+                for (JsonNode item : outputText) {
+                    if (item != null && item.isTextual() && StringUtils.hasText(item.asText())) {
+                        if (builder.length() > 0) {
+                            builder.append('\n');
+                        }
+                        builder.append(item.asText());
+                    }
+                }
+                if (builder.length() > 0) {
+                    return builder.toString();
+                }
+            }
+        }
+
+        JsonNode output = root.path("output");
+        if (output != null && output.isArray()) {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < output.size(); i++) {
+                JsonNode item = output.get(i);
+                JsonNode content = item.path("content");
+                if (content != null && content.isArray()) {
+                    for (int j = 0; j < content.size(); j++) {
+                        JsonNode contentItem = content.get(j);
+                        String text = "";
+                        if (contentItem.path("text").isTextual()) {
+                            text = contentItem.path("text").asText("");
+                        } else if (contentItem.path("output_text").isTextual()) {
+                            text = contentItem.path("output_text").asText("");
+                        }
+                        if (StringUtils.hasText(text)) {
+                            if (builder.length() > 0) {
+                                builder.append('\n');
+                            }
+                            builder.append(text);
+                        }
+                    }
+                }
+            }
+            if (builder.length() > 0) {
+                return builder.toString();
+            }
+        }
+        return "";
+    }
+
+    private String buildIncompletePdfResponseMessage(JsonNode root) {
+        String status = root.path("status").asText("");
+        String reason = root.path("incomplete_details").path("reason").asText("");
+        if (!StringUtils.hasText(reason)) {
+            reason = root.path("incomplete_details").path("error").asText("");
+        }
+        if ("incomplete".equalsIgnoreCase(status)) {
+            return "文件理解模型返回了 incomplete 状态，通常表示输出被截断、超时或最大输出 token 不足。"
+                    + (StringUtils.hasText(reason) ? " 原因：" + reason : "");
+        }
+        return "文件理解模型未返回可解析内容。";
+    }
+
+    private boolean hasMeaningfulPdfExtraction(LlmEvaluation evaluation) {
+        if (evaluation == null) {
+            return false;
+        }
+        if (StringUtils.hasText(evaluation.candidateName())
+                || StringUtils.hasText(evaluation.phone())
+                || StringUtils.hasText(evaluation.email())
+                || StringUtils.hasText(evaluation.educationDegree())
+                || StringUtils.hasText(evaluation.schoolName())
+                || StringUtils.hasText(evaluation.extractedText())
+                || StringUtils.hasText(evaluation.educationContent())
+                || StringUtils.hasText(evaluation.experienceContent())
+                || StringUtils.hasText(evaluation.projectContent())
+                || StringUtils.hasText(evaluation.skillsContent())
+                || StringUtils.hasText(evaluation.summary())
+                || StringUtils.hasText(evaluation.recommendation())) {
+            return true;
+        }
+        return evaluation.semanticScore() > 0.0 || !evaluation.dimensionScores().isEmpty();
     }
 
     private List<String> readStringArray(JsonNode node) {
@@ -345,10 +786,129 @@ public class SparkLlmService {
         return values;
     }
 
+    private Map<String, Double> readDimensionScores(JsonNode node) {
+        Map<String, Double> scores = new LinkedHashMap<String, Double>();
+        if (node == null || !node.isObject()) {
+            return scores;
+        }
+        putDimensionScore(scores, node, "education");
+        putDimensionScore(scores, node, "experience");
+        putDimensionScore(scores, node, "skills");
+        putDimensionScore(scores, node, "projects");
+        putDimensionScore(scores, node, "certifications");
+        putDimensionScore(scores, node, "achievements");
+        putDimensionScore(scores, node, "completeness");
+        putDimensionScore(scores, node, "job_match");
+        return scores;
+    }
+
+    private void putDimensionScore(Map<String, Double> scores, JsonNode node, String key) {
+        JsonNode scoreNode = node.path(key);
+        if (scoreNode != null && scoreNode.isNumber()) {
+            double value = normalizeModelScore(scoreNode.asDouble());
+            if (value >= 0 && value <= 100) {
+                scores.put(key, Double.valueOf(value));
+            }
+        }
+    }
+
+    private double normalizeModelScore(double value) {
+        if (value > 0.0 && value <= 1.0) {
+            return value * 100.0;
+        }
+        return value;
+    }
+
+    private long[] readChatUsage(JsonNode root) {
+        JsonNode usage = root.path("usage");
+        return new long[]{
+                usage.path("prompt_tokens").asLong(0L),
+                usage.path("completion_tokens").asLong(0L),
+                usage.path("total_tokens").asLong(0L)
+        };
+    }
+
+    private long[] readResponsesUsage(JsonNode root) {
+        JsonNode usage = root.path("usage");
+        long inputTokens = usage.path("input_tokens").asLong(0L);
+        long outputTokens = usage.path("output_tokens").asLong(0L);
+        long totalTokens = usage.path("total_tokens").asLong(0L);
+        if (totalTokens <= 0L) {
+            totalTokens = inputTokens + outputTokens;
+        }
+        return new long[]{inputTokens, outputTokens, totalTokens};
+    }
+
+    private String repairJsonContent(String content) {
+        if (!StringUtils.hasText(content)) {
+            return "";
+        }
+        String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
+        StringBuilder builder = new StringBuilder();
+        java.util.Deque<Character> stack = new java.util.ArrayDeque<Character>();
+        boolean inString = false;
+        boolean escaping = false;
+        for (int i = 0; i < normalized.length(); i++) {
+            char current = normalized.charAt(i);
+            if (escaping) {
+                builder.append(current);
+                escaping = false;
+                continue;
+            }
+            if (current == '\\') {
+                builder.append(current);
+                escaping = true;
+                continue;
+            }
+            if (current == '"') {
+                builder.append(current);
+                inString = !inString;
+                continue;
+            }
+            if (inString) {
+                if (current == '\n') {
+                    builder.append("\\n");
+                } else if (current == '\t') {
+                    builder.append("\\t");
+                } else {
+                    builder.append(current);
+                }
+                continue;
+            }
+            if (current == '{') {
+                stack.push('}');
+            } else if (current == '[') {
+                stack.push(']');
+            } else if ((current == '}' || current == ']') && !stack.isEmpty() && stack.peek() == current) {
+                stack.pop();
+            }
+            builder.append(current);
+        }
+        while (!stack.isEmpty()) {
+            char closing = stack.pop();
+            int lastIndex = builder.length() - 1;
+            while (lastIndex >= 0 && Character.isWhitespace(builder.charAt(lastIndex))) {
+                lastIndex--;
+            }
+            if (lastIndex >= 0 && builder.charAt(lastIndex) == ',') {
+                builder.deleteCharAt(lastIndex);
+            }
+            builder.append(closing);
+        }
+        return builder.toString()
+                .replaceAll(",\\s*}", "}")
+                .replaceAll(",\\s*]", "]");
+    }
+
     private String extractJson(String content) {
-        String cleaned = content.trim();
-        if (cleaned.startsWith("```")) {
-            cleaned = cleaned.replaceFirst("^```json", "").replaceFirst("^```", "").replaceFirst("```$", "").trim();
+        String cleaned = content == null ? "" : content.trim();
+        if (cleaned.startsWith("```json")) {
+            cleaned = cleaned.substring("```json".length()).trim();
+        } else if (cleaned.startsWith("```")) {
+            cleaned = cleaned.substring(3).trim();
+        }
+        if (cleaned.endsWith("```")) {
+            cleaned = cleaned.substring(0, cleaned.length() - 3).trim();
         }
         int start = cleaned.indexOf('{');
         int end = cleaned.lastIndexOf('}');
@@ -387,10 +947,42 @@ public class SparkLlmService {
         return value == null ? fallback : value.doubleValue();
     }
 
+    private String buildPdfModelErrorMessage(String rawMessage) {
+        if (!StringUtils.hasText(rawMessage)) {
+            return "PDF 文件理解模型调用失败，请检查模型配置或火山权限。";
+        }
+        String normalized = rawMessage.trim();
+        if (normalized.contains("ModelNotOpen")) {
+            return "当前火山账号未开通所配置的文件理解模型，请到火山方舟控制台开通该模型后再试。原始信息：" + normalized;
+        }
+        if (normalized.contains("does not have access to responses api")) {
+            return "当前模型没有 Responses API / 文件理解权限，请更换支持文件输入的模型或接入点。原始信息：" + normalized;
+        }
+        if (normalized.contains("AccessDenied")) {
+            return "当前火山账号无权访问该模型或文件理解接口，请检查 API Key、模型权限和接入点配置。原始信息：" + normalized;
+        }
+        return "PDF 文件理解模型调用失败：" + normalized;
+    }
+
     private LlmEvaluation unavailable(String provider, String message) {
         return new LlmEvaluation(
                 false,
                 0.0,
+                Collections.<String, Double>emptyMap(),
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                0.0,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
                 "",
                 "",
                 Collections.<String>emptyList(),
@@ -407,3 +999,4 @@ public class SparkLlmService {
         );
     }
 }
+

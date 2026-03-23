@@ -12,6 +12,7 @@ import com.alex.resume.service.AuthContext;
 import com.alex.resume.service.JobJdPresetService;
 import com.alex.resume.service.ResumeRecordService;
 import com.alex.resume.service.ResumeScoringService;
+import com.alex.resume.service.SparkLlmService;
 import com.alex.resume.vo.PageResult;
 import com.alex.resume.vo.ResumeDetailVO;
 import com.alex.resume.vo.ResumeListItemVO;
@@ -33,6 +34,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
@@ -43,15 +45,18 @@ public class ResumeApiController {
     private final ResumeScoringService resumeScoringService;
     private final ResumeRecordService resumeRecordService;
     private final JobJdPresetService jobJdPresetService;
+    private final SparkLlmService sparkLlmService;
 
     public ResumeApiController(
             ResumeScoringService resumeScoringService,
             ResumeRecordService resumeRecordService,
-            JobJdPresetService jobJdPresetService
+            JobJdPresetService jobJdPresetService,
+            SparkLlmService sparkLlmService
     ) {
         this.resumeScoringService = resumeScoringService;
         this.resumeRecordService = resumeRecordService;
         this.jobJdPresetService = jobJdPresetService;
+        this.sparkLlmService = sparkLlmService;
     }
 
     @GetMapping("/config")
@@ -125,8 +130,34 @@ public class ResumeApiController {
                 bundle.processedCount(),
                 bundle.persistedCount(),
                 bundle.csvPath().toAbsolutePath().toString(),
-                bundle.jsonPath().toAbsolutePath().toString()
+                bundle.jsonPath().toAbsolutePath().toString(),
+                bundle.llmInputTokens(),
+                bundle.llmOutputTokens(),
+                bundle.llmTotalTokens()
         );
         return ApiResponse.ok("已完成简历分析评分并保存到当前面试官账号下。", response);
+    }
+    @GetMapping("/debug/llm-text-check")
+    public ApiResponse<Map<String, Object>> debugLlmTextCheck(
+            @RequestParam(value = "prompt", required = false) String prompt
+    ) {
+        AuthenticatedUser user = AuthContext.requireCurrentUser();
+        log.info("收到 LLM 文本探针请求，userId={}", user.id());
+        return ApiResponse.ok("已执行 LLM 文本探针。", sparkLlmService.probeResponsesText(prompt));
+    }
+
+    @PostMapping(value = "/debug/llm-pdf-check", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<Map<String, Object>> debugLlmPdfCheck(
+            @RequestParam("resumeFile") MultipartFile resumeFile
+    ) throws IOException {
+        AuthenticatedUser user = AuthContext.requireCurrentUser();
+        log.info("收到 LLM PDF 探针请求，userId={}, fileName={}, size={}",
+                user.id(),
+                resumeFile == null ? "" : resumeFile.getOriginalFilename(),
+                resumeFile == null ? 0 : resumeFile.getSize());
+        return ApiResponse.ok(
+                "已执行 LLM PDF 探针。",
+                sparkLlmService.probeResponsesPdf(resumeFile.getBytes(), resumeFile.getOriginalFilename())
+        );
     }
 }

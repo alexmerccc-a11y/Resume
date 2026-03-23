@@ -19,14 +19,11 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -259,24 +256,24 @@ public class ResumeScoringService {
     }
 
     public ScoringConfig getScoringConfig() throws IOException {
-        return loadScoringConfig();
+        return loadConfig(getConfigPath());
     }
 
     public ScoringConfig saveScoringConfig(ScoringConfig scoringConfig) throws IOException {
         validateScoringConfig(scoringConfig);
-        Path configPath = getConfigPath();
-        if (configPath.getParent() != null) {
-            Files.createDirectories(configPath.getParent());
-        }
         configObjectMapper.writerWithDefaultPrettyPrinter().writeValue(getConfigPath().toFile(), scoringConfig);
         return scoringConfig;
     }
 
     public ScoringBundle scoreResumes(Path resumeDir, Path outputDir, String jdText) throws IOException {
+        if (!Files.exists(getConfigPath())) {
+            throw new IOException("评分配置文件不存在：" + getConfigPath());
+        }
+
         Files.createDirectories(outputDir);
         Files.createDirectories(resumeDir);
 
-        ScoringConfig config = loadScoringConfig();
+        ScoringConfig config = loadConfig(getConfigPath());
         JobRequirements jobRequirements = StringUtils.hasText(jdText) ? extractJobRequirements(jdText, config) : null;
         List<Path> pdfFiles = listPdfFiles(resumeDir);
         Map<String, String> displayNameMap = loadDisplayNameMap(resumeDir);
@@ -300,8 +297,9 @@ public class ResumeScoringService {
             String displayFileName = resolveDisplayName(storedFileName, displayNameMap);
             try {
                 log.info("开始分析简历。displayName={}, storedName={}", displayFileName, storedFileName);
-                PdfTextBundle textBundle = extractTextFromPdf(pdfFile);
-                ResumeScoreBundle bundle = scoreResume(textBundle.rawText(), textBundle.normalizedText(), config, jobRequirements);
+                byte[] pdfBytes = Files.readAllBytes(pdfFile);
+                ResumeScoreBundle bundle = scoreResumePdfWithFallback(pdfBytes, displayFileName, config, jobRequirements);
+                PdfTextBundle textBundle = resolvePersistedTextBundle(pdfBytes, displayFileName, bundle);
                 persistResumeAnalysis(
                         storedFileName,
                         displayFileName,
@@ -387,7 +385,7 @@ public class ResumeScoringService {
         }
 
         Files.createDirectories(getOutputDir());
-        ScoringConfig config = loadScoringConfig();
+        ScoringConfig config = loadConfig(getConfigPath());
         JobRequirements jobRequirements = extractJobRequirements(jdPreset.getJdText(), config);
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -409,8 +407,9 @@ public class ResumeScoringService {
             String storedFileName = generateStoredFileName(originalFileName);
             String displayFileName = normalizeOriginalFilename(originalFileName);
             try {
-                PdfTextBundle textBundle = extractTextFromPdf(resumeFile.getBytes());
-                ResumeScoreBundle bundle = scoreResume(textBundle.rawText(), textBundle.normalizedText(), config, jobRequirements);
+                byte[] pdfBytes = resumeFile.getBytes();
+                ResumeScoreBundle bundle = scoreResumePdfWithFallback(pdfBytes, displayFileName, config, jobRequirements);
+                PdfTextBundle textBundle = resolvePersistedTextBundle(pdfBytes, displayFileName, bundle);
                 persistResumeAnalysis(
                         storedFileName,
                         displayFileName,
@@ -471,32 +470,6 @@ public class ResumeScoringService {
         return configObjectMapper.readValue(Files.newBufferedReader(configPath, StandardCharsets.UTF_8), ScoringConfig.class);
     }
 
-    private ScoringConfig loadScoringConfig() throws IOException {
-        Path configPath = getConfigPath();
-        if (Files.exists(configPath)) {
-            return loadConfig(configPath);
-        }
-        return loadBundledConfig();
-    }
-
-    private ScoringConfig loadBundledConfig() throws IOException {
-        ClassPathResource resource = new ClassPathResource("scoring_config.json");
-        if (!resource.exists()) {
-            throw new IOException("评分配置文件不存在：" + getConfigPath() + "，且 classpath:scoring_config.json 也不存在");
-        }
-        InputStream inputStream = resource.getInputStream();
-        try {
-            InputStreamReader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-            try {
-                return configObjectMapper.readValue(reader, ScoringConfig.class);
-            } finally {
-                reader.close();
-            }
-        } finally {
-            inputStream.close();
-        }
-    }
-
     private void validateScoringConfig(ScoringConfig scoringConfig) {
         if (scoringConfig == null || safeDimensions(scoringConfig.getDimensions()).isEmpty()) {
             throw new IllegalArgumentException("评分配置不能为空，且至少需要一个评分维度。");
@@ -540,6 +513,542 @@ public class ResumeScoringService {
             PDFTextStripper stripper = new PDFTextStripper();
             String rawText = stripper.getText(document);
             return new PdfTextBundle(normalizeMultilineText(rawText), normalizeText(rawText));
+        }
+    }
+
+    private ResumeScoreBundle scoreResumePdfWithFallback(byte[] pdfBytes, String fileName, ScoringConfig config, JobRequirements jobRequirements) throws IOException {
+        log.info("开始分析 PDF 简历。fileName={}, fileSize={}, jdLength={}",
+                fileName,
+                pdfBytes == null ? 0 : pdfBytes.length,
+                jobRequirements == null || jobRequirements.text() == null ? 0 : jobRequirements.text().length());
+
+        PdfTextBundle textBundle = null;
+        try {
+            textBundle = extractTextFromPdf(pdfBytes);
+        } catch (Exception ex) {
+            log.warn("PDFBox 提取文本失败，准备回退到大模型。fileName={}, message={}", fileName, ex.getMessage());
+        }
+
+        if (hasUsablePdfText(textBundle)) {
+            log.info("PDFBox 文本提取成功，优先使用文本评分。fileName={}, rawLength={}, normalizedLength={}",
+                    fileName,
+                    textBundle.rawText() == null ? 0 : textBundle.rawText().length(),
+                    textBundle.normalizedText() == null ? 0 : textBundle.normalizedText().length());
+            return scoreResume(textBundle.rawText(), textBundle.normalizedText(), config, jobRequirements);
+        }
+
+        log.info("PDFBox 未提取到足够文本，回退到大模型直读 PDF。fileName={}, rawLength={}, normalizedLength={}",
+                fileName,
+                textBundle == null || textBundle.rawText() == null ? 0 : textBundle.rawText().length(),
+                textBundle == null || textBundle.normalizedText() == null ? 0 : textBundle.normalizedText().length());
+        return scoreResumePdf(pdfBytes, fileName, config, jobRequirements);
+    }
+
+    private ResumeScoreBundle scoreResumePdf(byte[] pdfBytes, String fileName, ScoringConfig config, JobRequirements jobRequirements) {
+        log.info("开始使用大模型直读 PDF 评分。fileName={}, fileSize={}, jdLength={}",
+                fileName,
+                pdfBytes == null ? 0 : pdfBytes.length,
+                jobRequirements == null || jobRequirements.text() == null ? 0 : jobRequirements.text().length());
+
+        LlmEvaluation llmEvaluation = sparkLlmService.evaluateResumePdf(pdfBytes, fileName, jobRequirements == null ? "" : jobRequirements.text());
+        if (llmEvaluation == null || !llmEvaluation.available()) {
+            throw new IllegalStateException(llmEvaluation == null ? "文件理解模型未返回结果。" : llmEvaluation.errorMessage());
+        }
+
+        String extractedText = buildScoringTextFromLlm(llmEvaluation);
+        if (!StringUtils.hasText(extractedText)) {
+            throw new IllegalStateException("文件理解模型未返回可用的简历文本。");
+        }
+        return scoreResumePdfUsingExtractedText(extractedText, config, jobRequirements, llmEvaluation);
+    }
+
+    private ResumeScoreBundle scoreResumePdfUsingExtractedText(
+            String extractedText,
+            ScoringConfig config,
+            JobRequirements jobRequirements,
+            LlmEvaluation llmEvaluation
+    ) {
+        List<ScoreResult> results = new ArrayList<ScoreResult>();
+        double totalWeight = 0.0;
+        double weightedSum = 0.0;
+
+        for (DimensionConfig dimension : safeDimensions(config.getDimensions())) {
+            ScoreResult scoreResult = scorePdfDimension(extractedText, llmEvaluation, dimension, jobRequirements);
+            if (scoreResult == null) {
+                continue;
+            }
+            results.add(scoreResult);
+            weightedSum += scoreResult.score() * scoreResult.weight();
+            totalWeight += scoreResult.weight();
+        }
+
+        if (jobRequirements != null && StringUtils.hasText(jobRequirements.text())) {
+            double jobMatchWeight = config.getJobMatch() == null ? 20.0 : config.getJobMatch().getWeight();
+            ScoreResult jobMatchResult = scorePdfJobMatch(extractedText, llmEvaluation, jobRequirements, jobMatchWeight);
+            results.add(jobMatchResult);
+            weightedSum += jobMatchResult.score() * jobMatchResult.weight();
+            totalWeight += jobMatchResult.weight();
+        }
+
+        results = applyL2Normalization(results);
+        weightedSum = recalculateWeightedSum(results);
+        totalWeight = recalculateTotalWeight(results);
+
+        if (config.getLlmScoring() != null && config.getLlmScoring().isEnabled() && llmEvaluation != null && llmEvaluation.available()) {
+            results = mergeLlmDimensionScores(results, llmEvaluation);
+            weightedSum = recalculateWeightedSum(results);
+            totalWeight = recalculateTotalWeight(results);
+
+            ScoreResult llmScoreResult = new ScoreResult(
+                    "llm_semantic",
+                    config.getLlmScoring().getWeight(),
+                    llmEvaluation.semanticScore(),
+                    "大模型通过 PDF 直接给出的语义总分：" + llmEvaluation.summary()
+            );
+            results.add(llmScoreResult);
+            results = applyL2Normalization(results);
+            weightedSum = recalculateWeightedSum(results);
+            totalWeight = recalculateTotalWeight(results);
+        }
+
+        double totalScore = totalWeight == 0 ? 0.0 : calibrateTotalScore(round(weightedSum / totalWeight), results, llmEvaluation);
+        totalScore = applyPdfRoleConflictPenalty(totalScore, extractedText, llmEvaluation, jobRequirements);
+        Map<String, Object> summary = buildResumeSummary(extractedText, config, totalScore, results, jobRequirements, llmEvaluation);
+        return new ResumeScoreBundle(totalScore, results, llmEvaluation, summary);
+    }
+
+    private ScoreResult scorePdfDimension(
+            String extractedText,
+            LlmEvaluation llmEvaluation,
+            DimensionConfig dimension,
+            JobRequirements jobRequirements
+    ) {
+        if (dimension == null || !StringUtils.hasText(dimension.getName())) {
+            return null;
+        }
+        String dimensionName = dimension.getName();
+        if ("education".equals(dimensionName)) {
+            return scorePdfEducation(llmEvaluation, dimension);
+        }
+        if ("experience".equals(dimensionName)) {
+            return scorePdfExperience(extractedText, llmEvaluation, dimension);
+        }
+        if ("skills".equals(dimensionName)) {
+            return scorePdfSkills(extractedText, llmEvaluation, dimension, jobRequirements);
+        }
+        if ("projects".equals(dimensionName)) {
+            return scorePdfProjects(extractedText, llmEvaluation, dimension, jobRequirements);
+        }
+        if ("certifications".equals(dimensionName)) {
+            return scorePdfCertifications(extractedText, llmEvaluation, dimension);
+        }
+        if ("achievements".equals(dimensionName)) {
+            return scorePdfAchievements(extractedText, llmEvaluation, dimension);
+        }
+        if ("completeness".equals(dimensionName)) {
+            return scorePdfCompleteness(extractedText, llmEvaluation, dimension);
+        }
+        return null;
+    }
+
+    private ScoreResult scorePdfEducation(LlmEvaluation llmEvaluation, DimensionConfig dimension) {
+        List<String> details = new ArrayList<String>();
+        double score = 0.0;
+
+        String degree = llmEvaluation == null ? "" : llmEvaluation.educationDegree();
+        String schoolName = llmEvaluation == null ? "" : llmEvaluation.schoolName();
+        String schoolLevel = llmEvaluation == null ? "" : llmEvaluation.schoolLevel();
+        String educationText = llmEvaluation == null ? "" : llmEvaluation.educationContent();
+
+        if (StringUtils.hasText(degree)) {
+            String lower = degree.toLowerCase(Locale.ROOT);
+            if (lower.contains("博")) {
+                score += 38.0;
+            } else if (lower.contains("硕") || lower.contains("master")) {
+                score += 34.0;
+            } else if (lower.contains("学士") || lower.contains("本科") || lower.contains("bachelor")) {
+                score += 26.0;
+            } else if (lower.contains("专") || lower.contains("associate")) {
+                score += 16.0;
+            } else {
+                score += 12.0;
+            }
+            details.add("识别到学历：" + degree);
+        }
+
+        if (StringUtils.hasText(schoolName)) {
+            score += 18.0;
+            details.add("识别到学校：" + schoolName);
+        }
+
+        if (StringUtils.hasText(schoolLevel)) {
+            String lower = schoolLevel.toLowerCase(Locale.ROOT);
+            if (lower.contains("双一流") || lower.contains("985")) {
+                score += 20.0;
+            } else if (lower.contains("211")) {
+                score += 16.0;
+            } else {
+                score += 10.0;
+            }
+            details.add("学校层级：" + schoolLevel);
+        }
+
+        if (StringUtils.hasText(educationText)) {
+            score += 12.0;
+        }
+
+        return new ScoreResult("education", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "教育背景信息较少"));
+    }
+
+    private ScoreResult scorePdfExperience(String extractedText, LlmEvaluation llmEvaluation, DimensionConfig dimension) {
+        List<String> details = new ArrayList<String>();
+        double score = 0.0;
+        String experienceText = llmEvaluation == null ? "" : llmEvaluation.experienceContent();
+        double workYears = llmEvaluation == null ? 0.0 : llmEvaluation.workYears();
+        double targetYears = dimension.getTargetYears() == null || dimension.getTargetYears() <= 0 ? 3.0 : dimension.getTargetYears();
+
+        if (StringUtils.hasText(experienceText)) {
+            score += 28.0;
+            details.add("识别到实习/工作经历");
+        }
+        if (workYears > 0) {
+            score += Math.min(workYears / targetYears * 35.0, 35.0);
+            details.add(String.format(Locale.ROOT, "估算年限 %.1f 年", workYears));
+        }
+
+        int quantifiedHits = countQuantifiedHits(extractedText);
+        if (quantifiedHits > 0) {
+            score += Math.min(quantifiedHits * 6.0, 22.0);
+            details.add("量化成果 " + quantifiedHits + " 处");
+        }
+
+        if (containsAnyKeyword(extractedText.toLowerCase(Locale.ROOT), Arrays.asList("实习", "测试", "开发", "项目"))) {
+            score += 10.0;
+        }
+        return new ScoreResult("experience", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "经验经历信息较少"));
+    }
+
+    private ScoreResult scorePdfSkills(
+            String extractedText,
+            LlmEvaluation llmEvaluation,
+            DimensionConfig dimension,
+            JobRequirements jobRequirements
+    ) {
+        List<String> details = new ArrayList<String>();
+        String skillText = joinWithNewline(extractedText, llmEvaluation == null ? "" : llmEvaluation.skillsContent());
+        List<String> matched = new ArrayList<String>();
+        int hitCount = 0;
+
+        for (String keyword : buildPdfKeywordSet(dimension, jobRequirements)) {
+            if (containsKeyword(skillText, keyword)) {
+                hitCount++;
+                if (matched.size() < 8) {
+                    matched.add(keyword);
+                }
+            }
+        }
+
+        double score = Math.min(hitCount * 8.0, 72.0);
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.skillsContent())) {
+            score += 18.0;
+        }
+        if (containsAnyKeyword(skillText.toLowerCase(Locale.ROOT), Arrays.asList("java", "python", "mysql", "linux", "selenium", "postman", "jmeter", "playwright", "appium", "测试"))) {
+            score += 10.0;
+        }
+        details.add("技能命中 " + hitCount + " 项");
+        if (!matched.isEmpty()) {
+            details.add("命中关键词：" + String.join(" / ", matched));
+        }
+        return new ScoreResult("skills", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "技能信息较少"));
+    }
+
+    private ScoreResult scorePdfProjects(
+            String extractedText,
+            LlmEvaluation llmEvaluation,
+            DimensionConfig dimension,
+            JobRequirements jobRequirements
+    ) {
+        List<String> details = new ArrayList<String>();
+        String projectText = joinWithNewline(extractedText, llmEvaluation == null ? "" : llmEvaluation.projectContent(), llmEvaluation == null ? "" : llmEvaluation.achievementsContent());
+        int quantifiedHits = countQuantifiedHits(projectText);
+        int keywordHits = 0;
+        for (String keyword : buildPdfKeywordSet(dimension, jobRequirements)) {
+            if (containsKeyword(projectText, keyword)) {
+                keywordHits++;
+            }
+        }
+
+        double score = 0.0;
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.projectContent())) {
+            score += 35.0;
+            details.add("识别到项目经历");
+        }
+        score += Math.min(keywordHits * 6.0, 30.0);
+        score += Math.min(quantifiedHits * 5.0, 20.0);
+        if (containsAnyKeyword(projectText.toLowerCase(Locale.ROOT), Arrays.asList("项目", "测试", "接口", "自动化", "系统", "平台"))) {
+            score += 10.0;
+        }
+        details.add("项目关键词命中 " + keywordHits + " 项");
+        return new ScoreResult("projects", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "项目经历信息较少"));
+    }
+
+    private ScoreResult scorePdfCertifications(String extractedText, LlmEvaluation llmEvaluation, DimensionConfig dimension) {
+        List<String> details = new ArrayList<String>();
+        String certText = joinWithNewline(extractedText, llmEvaluation == null ? "" : llmEvaluation.certificationsContent());
+        double score = 0.0;
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.certificationsContent())) {
+            score += 45.0;
+        }
+        if (containsAnyKeyword(certText.toLowerCase(Locale.ROOT), Arrays.asList("证书", "认证", "软考", "cet", "六级", "四级"))) {
+            score += 35.0;
+            details.add("识别到证书/认证信息");
+        }
+        return new ScoreResult("certifications", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "证书认证信息较少"));
+    }
+
+    private ScoreResult scorePdfAchievements(String extractedText, LlmEvaluation llmEvaluation, DimensionConfig dimension) {
+        List<String> details = new ArrayList<String>();
+        String achievementText = joinWithNewline(extractedText, llmEvaluation == null ? "" : llmEvaluation.achievementsContent());
+        double score = 0.0;
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.achievementsContent())) {
+            score += 35.0;
+        }
+        if (containsAnyKeyword(achievementText.toLowerCase(Locale.ROOT), Arrays.asList("奖", "竞赛", "奖学金", "一等奖", "二等奖", "三等奖", "排名"))) {
+            score += 40.0;
+            details.add("识别到获奖/竞赛信息");
+        }
+        score += Math.min(countQuantifiedHits(achievementText) * 6.0, 15.0);
+        return new ScoreResult("achievements", dimension.getWeight(), Math.min(round(score), 100.0), joinOrDefault(details, "成果奖项信息较少"));
+    }
+
+    private ScoreResult scorePdfCompleteness(String extractedText, LlmEvaluation llmEvaluation, DimensionConfig dimension) {
+        double score = 0.0;
+        int blocks = 0;
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.candidateName())) {
+            score += 12.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.phone())) {
+            score += 12.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.email())) {
+            score += 12.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.educationContent())) {
+            score += 16.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.experienceContent())) {
+            score += 16.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.skillsContent())) {
+            score += 16.0;
+            blocks++;
+        }
+        if (StringUtils.hasText(llmEvaluation == null ? "" : llmEvaluation.projectContent())) {
+            score += 16.0;
+            blocks++;
+        }
+        return new ScoreResult("completeness", dimension.getWeight(), Math.min(round(score), 100.0), "识别到核心信息块 " + blocks + " 项");
+    }
+
+    private ScoreResult scorePdfJobMatch(String extractedText, LlmEvaluation llmEvaluation, JobRequirements jobRequirements, double weight) {
+        List<String> jdKeywords = new ArrayList<String>();
+        if (jobRequirements != null) {
+            jdKeywords.addAll(safeList(jobRequirements.keywords()));
+            Matcher enMatcher = EN_TOKEN_PATTERN.matcher(jobRequirements.text());
+            while (enMatcher.find()) {
+                jdKeywords.add(enMatcher.group().toLowerCase(Locale.ROOT));
+            }
+            Matcher cnMatcher = CN_TOKEN_PATTERN.matcher(jobRequirements.text());
+            while (cnMatcher.find()) {
+                String token = cnMatcher.group();
+                if (token.length() >= 2 && !JD_STOPWORDS.contains(token)) {
+                    jdKeywords.add(token);
+                }
+            }
+        }
+        List<String> matched = new ArrayList<String>();
+        int hitCount = 0;
+        for (String keyword : jdKeywords) {
+            if (containsKeyword(extractedText, keyword)) {
+                hitCount++;
+                if (matched.size() < 8) {
+                    matched.add(keyword);
+                }
+            }
+        }
+
+        double coverage = jdKeywords.isEmpty() ? 0.0 : (double) hitCount / jdKeywords.size();
+        double score = coverage * 70.0;
+
+        String lowerText = extractedText.toLowerCase(Locale.ROOT);
+        String lowerJd = jobRequirements == null || jobRequirements.text() == null ? "" : jobRequirements.text().toLowerCase(Locale.ROOT);
+        int backendEvidence = countContains(lowerText, Arrays.asList("java", "spring", "springboot", "jvm", "mysql", "redis", "linux", "git", "maven", "sql", "后端"));
+        int testEvidence = countContains(lowerText, Arrays.asList("测试", "test", "bug", "缺陷", "自动化", "测试用例", "postman", "jmeter", "selenium", "appium", "playwright", "回归"));
+        if (lowerJd.contains("测试") || lowerJd.contains("test")) {
+            score += Math.min(testEvidence * 5.0, 24.0);
+            if (testEvidence < 2) {
+                score -= 10.0;
+            }
+        }
+        if (lowerJd.contains("java")) {
+            score += Math.min(backendEvidence * 5.0, 24.0);
+            if (backendEvidence < 3) {
+                score -= 12.0;
+            }
+            if (testEvidence >= backendEvidence + 2) {
+                score -= 18.0;
+            }
+        }
+
+        Double llmJobMatch = llmEvaluation == null || llmEvaluation.dimensionScores() == null ? null : llmEvaluation.dimensionScores().get("job_match");
+        if (llmJobMatch != null) {
+            score = score * 0.70 + llmJobMatch.doubleValue() * 0.30;
+        }
+
+        List<String> details = new ArrayList<String>();
+        details.add("JD 关键词命中 " + hitCount + "/" + jdKeywords.size());
+        if (!matched.isEmpty()) {
+            details.add("命中关键词：" + String.join(" / ", matched));
+        }
+        return new ScoreResult("job_match", weight, Math.min(round(score), 100.0), joinOrDefault(details, "岗位匹配信息较少"));
+    }
+
+    private int countContains(String text, List<String> keywords) {
+        if (!StringUtils.hasText(text) || keywords == null || keywords.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (String keyword : keywords) {
+            if (containsKeyword(text, keyword)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private double applyPdfRoleConflictPenalty(
+            double totalScore,
+            String extractedText,
+            LlmEvaluation llmEvaluation,
+            JobRequirements jobRequirements
+    ) {
+        if (jobRequirements == null || !StringUtils.hasText(jobRequirements.text())) {
+            return totalScore;
+        }
+        String lowerJd = jobRequirements.text().toLowerCase(Locale.ROOT);
+        String lowerText = joinWithNewline(
+                extractedText,
+                llmEvaluation == null ? "" : llmEvaluation.summary(),
+                llmEvaluation == null ? "" : llmEvaluation.fitSummary(),
+                llmEvaluation == null ? "" : llmEvaluation.reasoning()
+        ).toLowerCase(Locale.ROOT);
+        int backendEvidence = countContains(lowerText, Arrays.asList("java", "spring", "springboot", "jvm", "mysql", "redis", "linux", "git", "maven", "后端"));
+        int testEvidence = countContains(lowerText, Arrays.asList("测试", "test", "bug", "缺陷", "自动化", "测试用例", "postman", "jmeter", "selenium", "appium", "playwright", "回归"));
+        double penalty = 0.0;
+
+        if ((lowerJd.contains("java") || lowerJd.contains("后端")) && testEvidence >= backendEvidence + 2) {
+            penalty += 22.0;
+        }
+        if ((lowerJd.contains("测试") || lowerJd.contains("test")) && backendEvidence >= testEvidence + 3) {
+            penalty += 16.0;
+        }
+        return Math.max(round(totalScore - penalty), 0.0);
+    }
+
+    private List<String> buildPdfKeywordSet(DimensionConfig dimension, JobRequirements jobRequirements) {
+        LinkedHashSet<String> keywords = new LinkedHashSet<String>();
+        if (dimension != null && dimension.getKeywords() != null) {
+            keywords.addAll(dimension.getKeywords());
+        }
+        if (jobRequirements != null && jobRequirements.keywords() != null) {
+            keywords.addAll(jobRequirements.keywords());
+        }
+        return new ArrayList<String>(keywords);
+    }
+
+    private String joinWithNewline(String... values) {
+        StringBuilder builder = new StringBuilder();
+        if (values == null) {
+            return "";
+        }
+        for (String value : values) {
+            if (!StringUtils.hasText(value)) {
+                continue;
+            }
+            if (builder.length() > 0) {
+                builder.append('\n');
+            }
+            builder.append(value.trim());
+        }
+        return builder.toString();
+    }
+
+    private boolean containsKeyword(String text, String keyword) {
+        if (!StringUtils.hasText(text) || !StringUtils.hasText(keyword)) {
+            return false;
+        }
+        return text.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
+    }
+
+    private PdfTextBundle resolvePersistedTextBundle(byte[] pdfBytes, String fileName, ResumeScoreBundle bundle) {
+        try {
+            PdfTextBundle textBundle = extractTextFromPdf(pdfBytes);
+            if (hasUsablePdfText(textBundle)) {
+                return textBundle;
+            }
+        } catch (Exception ex) {
+            log.warn("保存分析结果时 PDFBox 再次提取失败，改用大模型抽取文本。fileName={}, message={}", fileName, ex.getMessage());
+        }
+        return buildTextBundleFromLlm(bundle == null ? null : bundle.llmEvaluation());
+    }
+
+    private PdfTextBundle buildTextBundleFromLlm(LlmEvaluation llmEvaluation) {
+        String rawText = buildScoringTextFromLlm(llmEvaluation);
+        return new PdfTextBundle(normalizeMultilineText(rawText), normalizeText(rawText));
+    }
+
+    private boolean hasUsablePdfText(PdfTextBundle textBundle) {
+        if (textBundle == null) {
+            return false;
+        }
+        String normalizedText = textBundle.normalizedText();
+        if (!StringUtils.hasText(normalizedText) || normalizedText.length() < 80) {
+            return false;
+        }
+        return CONTACT_PATTERNS.get("phone").matcher(normalizedText).find()
+                || CONTACT_PATTERNS.get("email").matcher(normalizedText).find()
+                || normalizedText.contains("教育")
+                || normalizedText.contains("工作经历")
+                || normalizedText.contains("项目经历")
+                || normalizedText.contains("技能");
+    }
+
+    private String buildScoringTextFromLlm(LlmEvaluation llmEvaluation) {
+        if (llmEvaluation == null) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        appendSection(builder, llmEvaluation.extractedText());
+        appendSection(builder, llmEvaluation.educationContent());
+        appendSection(builder, llmEvaluation.experienceContent());
+        appendSection(builder, llmEvaluation.projectContent());
+        appendSection(builder, llmEvaluation.skillsContent());
+        appendSection(builder, llmEvaluation.certificationsContent());
+        appendSection(builder, llmEvaluation.achievementsContent());
+        return builder.toString().trim();
+    }
+
+    private void appendSection(StringBuilder builder, String value) {
+        if (StringUtils.hasText(value)) {
+            if (builder.length() > 0) {
+                builder.append('\n');
+            }
+            builder.append(value.trim());
         }
     }
 
@@ -1757,6 +2266,9 @@ public class ResumeScoringService {
 
     private ResumeScoreBundle scoreResume(String rawText, String normalizedText, ScoringConfig config, JobRequirements jobRequirements) {
         String scoringText = StringUtils.hasText(rawText) ? rawText : normalizedText;
+        if (!StringUtils.hasText(scoringText)) {
+            log.warn("简历文本为空，可能是图片型 PDF 或文本提取失败。");
+        }
         List<ScoreResult> results = new ArrayList<>();
         double totalWeight = 0.0;
         double weightedSum = 0.0;
@@ -1794,10 +2306,17 @@ public class ResumeScoringService {
             totalWeight += jobMatchResult.weight();
         }
 
+        results = applyL2Normalization(results);
+        weightedSum = recalculateWeightedSum(results);
+        totalWeight = recalculateTotalWeight(results);
+
         if (config.getLlmScoring() != null && config.getLlmScoring().isEnabled()) {
             double ruleOnlyScore = totalWeight == 0 ? 0.0 : round(weightedSum / totalWeight);
             llmEvaluation = sparkLlmService.evaluateResume(normalizedText, jobRequirements == null ? "" : jobRequirements.text(), ruleOnlyScore);
             if (llmEvaluation.available()) {
+                results = mergeLlmDimensionScores(results, llmEvaluation);
+                weightedSum = recalculateWeightedSum(results);
+                totalWeight = recalculateTotalWeight(results);
                 ScoreResult llmScoreResult = new ScoreResult(
                         "llm_semantic",
                         config.getLlmScoring().getWeight(),
@@ -1805,8 +2324,9 @@ public class ResumeScoringService {
                         "大模型语义评估：" + llmEvaluation.summary()
                 );
                 results.add(llmScoreResult);
-                weightedSum += llmScoreResult.score() * llmScoreResult.weight();
-                totalWeight += llmScoreResult.weight();
+                results = applyL2Normalization(results);
+                weightedSum = recalculateWeightedSum(results);
+                totalWeight = recalculateTotalWeight(results);
             }
         }
 
@@ -1818,11 +2338,9 @@ public class ResumeScoringService {
     private double calibrateTotalScore(double baseScore, List<ScoreResult> results, LlmEvaluation llmEvaluation) {
         double fusedBaseScore = baseScore;
         if (llmEvaluation != null && llmEvaluation.available()) {
-            // 大模型语义分作为主导信号，规则分主要负责兜底和约束。
-            fusedBaseScore = llmEvaluation.semanticScore() * 0.65 + baseScore * 0.35;
+            fusedBaseScore = llmEvaluation.semanticScore() * 0.20 + baseScore * 0.80;
         }
 
-        double stretched = 50 + (fusedBaseScore - 50) * 1.9;
         double bonus = 0.0;
         double penalty = 0.0;
 
@@ -1834,46 +2352,66 @@ public class ResumeScoringService {
 
         if (experience < 40) {
             penalty += 10;
-        } else if (experience >= 70) {
-            bonus += 5;
+        } else if (experience >= 75) {
+            bonus += 2;
         }
         if (skills < 35) {
-            penalty += 9;
-        } else if (skills >= 70) {
-            bonus += 5;
+            penalty += 10;
+        } else if (skills >= 75) {
+            bonus += 2;
         }
         if (projects < 35) {
             penalty += 8;
-        } else if (projects >= 70) {
-            bonus += 4;
+        } else if (projects >= 80) {
+            bonus += 2;
         }
         if (completeness < 45) {
-            penalty += 7;
-        } else if (completeness >= 75) {
-            bonus += 3;
-        }
-        if (jobMatch > 0 && jobMatch < 40) {
             penalty += 6;
-        } else if (jobMatch >= 70) {
-            bonus += 4;
+        } else if (completeness >= 80) {
+            bonus += 1;
+        }
+        if (jobMatch > 0 && jobMatch < 35) {
+            penalty += 18;
+        } else if (jobMatch < 50) {
+            penalty += 10;
+        } else if (jobMatch >= 75) {
+            bonus += 2;
         }
 
         long weakCoreCount = listOf(experience, skills, projects, completeness).stream().filter(score -> score < 45).count();
         long strongCoreCount = listOf(experience, skills, projects, completeness).stream().filter(score -> score >= 70).count();
-        penalty += weakCoreCount * 2.5;
-        bonus += strongCoreCount * 1.5;
+        penalty += weakCoreCount * 2.0;
+        bonus += strongCoreCount * 1.0;
 
         if (llmEvaluation != null && llmEvaluation.available()) {
             if (llmEvaluation.semanticScore() < 45) {
                 penalty += 8;
-            } else if (llmEvaluation.semanticScore() >= 85) {
-                bonus += 10;
-            } else if (llmEvaluation.semanticScore() >= 70) {
-                bonus += 8;
+            } else if (llmEvaluation.semanticScore() >= 80) {
+                bonus += 2;
             }
         }
 
-        double finalScore = stretched + bonus - penalty;
+        double balanceFactor = 1.0;
+        if (results != null && !results.isEmpty()) {
+            double sum = 0.0;
+            double normSquare = 0.0;
+            int count = 0;
+            for (ScoreResult result : results) {
+                if (result == null) {
+                    continue;
+                }
+                sum += result.score();
+                normSquare += result.score() * result.score();
+                count++;
+            }
+            if (count > 0 && normSquare > 0.0) {
+                double norm = Math.sqrt(normSquare);
+                double average = sum / count;
+                balanceFactor = Math.max(0.80, Math.min((average * Math.sqrt(count)) / norm, 1.0));
+            }
+        }
+
+        double finalScore = fusedBaseScore * balanceFactor + bonus - penalty;
         return round(Math.max(0.0, Math.min(finalScore, 100.0)));
     }
 
@@ -1893,14 +2431,12 @@ public class ResumeScoringService {
             return listOf();
         }
 
+        LinkedHashSet<String> tokens = new LinkedHashSet<>();
         List<String> vocabHits = collectVocabulary(config).stream()
                 .filter(keyword -> countKeywordHits(jdText, listOf(keyword)).count() > 0)
                 .collect(Collectors.toList());
-        if (!vocabHits.isEmpty()) {
-            return vocabHits;
-        }
+        tokens.addAll(vocabHits);
 
-        LinkedHashSet<String> tokens = new LinkedHashSet<>();
         Matcher enMatcher = EN_TOKEN_PATTERN.matcher(jdText);
         while (enMatcher.find()) {
             tokens.add(enMatcher.group().toLowerCase(Locale.ROOT));
@@ -1923,6 +2459,91 @@ public class ResumeScoringService {
             vocab.addAll(safeList(dimension.getDegreeKeywords()));
         }
         return new ArrayList<>(vocab);
+    }
+
+    private List<ScoreResult> mergeLlmDimensionScores(List<ScoreResult> results, LlmEvaluation llmEvaluation) {
+        if (llmEvaluation == null || !llmEvaluation.available() || llmEvaluation.dimensionScores() == null || llmEvaluation.dimensionScores().isEmpty()) {
+            return results;
+        }
+
+        List<ScoreResult> merged = new ArrayList<>();
+        for (ScoreResult result : results) {
+            if ("llm_semantic".equals(result.name())) {
+                merged.add(result);
+                continue;
+            }
+
+            Double llmScore = llmEvaluation.dimensionScores().get(result.name());
+            if (llmScore == null) {
+                merged.add(result);
+                continue;
+            }
+
+            double fusedScore = round(result.score() * 0.55 + llmScore.doubleValue() * 0.45);
+            String details = result.details();
+            if (StringUtils.hasText(details)) {
+                details = details + "；大模型给出 " + formatScore(llmScore.doubleValue()) + " 分";
+            } else {
+                details = "大模型评估 " + formatScore(llmScore.doubleValue()) + " 分";
+            }
+            merged.add(new ScoreResult(result.name(), result.weight(), fusedScore, details));
+        }
+        return merged;
+    }
+
+    private List<ScoreResult> applyL2Normalization(List<ScoreResult> results) {
+        if (results == null || results.isEmpty()) {
+            return results;
+        }
+
+        double sum = 0.0;
+        double normSquare = 0.0;
+        int count = 0;
+        for (ScoreResult result : results) {
+            if (result == null) {
+                continue;
+            }
+            sum += result.score();
+            normSquare += result.score() * result.score();
+            count++;
+        }
+
+        if (count == 0 || normSquare <= 0.0) {
+            return results;
+        }
+
+        double norm = Math.sqrt(normSquare);
+        double average = sum / count;
+        if (norm <= 0.0 || average <= 0.0) {
+            return results;
+        }
+
+        double balance = Math.max(0.75, Math.min((average * Math.sqrt(count)) / norm, 1.0));
+        List<ScoreResult> normalized = new ArrayList<>();
+        for (ScoreResult result : results) {
+            if (result == null) {
+                continue;
+            }
+            double normalizedScore = round(Math.max(0.0, Math.min(result.score() * balance, 100.0)));
+            normalized.add(new ScoreResult(result.name(), result.weight(), normalizedScore, result.details()));
+        }
+        return normalized;
+    }
+
+    private double recalculateWeightedSum(List<ScoreResult> results) {
+        double weightedSum = 0.0;
+        for (ScoreResult result : results) {
+            weightedSum += result.score() * result.weight();
+        }
+        return weightedSum;
+    }
+
+    private double recalculateTotalWeight(List<ScoreResult> results) {
+        double totalWeight = 0.0;
+        for (ScoreResult result : results) {
+            totalWeight += result.weight();
+        }
+        return totalWeight;
     }
 
     private Map<String, Object> buildResumeSummary(

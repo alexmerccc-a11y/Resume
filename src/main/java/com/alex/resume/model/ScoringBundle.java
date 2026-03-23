@@ -12,6 +12,9 @@ public class ScoringBundle {
     private final Path jsonPath;
     private final int processedCount;
     private final int persistedCount;
+    private final long llmInputTokens;
+    private final long llmOutputTokens;
+    private final long llmTotalTokens;
 
     public ScoringBundle(
             List<Map<String, Object>> rows,
@@ -21,12 +24,29 @@ public class ScoringBundle {
             int processedCount,
             int persistedCount
     ) {
+        this(rows, details, csvPath, jsonPath, processedCount, persistedCount, 0L, 0L, 0L);
+    }
+
+    public ScoringBundle(
+            List<Map<String, Object>> rows,
+            Map<String, Object> details,
+            Path csvPath,
+            Path jsonPath,
+            int processedCount,
+            int persistedCount,
+            long llmInputTokens,
+            long llmOutputTokens,
+            long llmTotalTokens
+    ) {
         this.rows = rows;
         this.details = details;
         this.csvPath = csvPath;
         this.jsonPath = jsonPath;
         this.processedCount = processedCount;
         this.persistedCount = persistedCount;
+        this.llmInputTokens = llmInputTokens;
+        this.llmOutputTokens = llmOutputTokens;
+        this.llmTotalTokens = llmTotalTokens;
     }
 
     public List<Map<String, Object>> getRows() {
@@ -53,6 +73,18 @@ public class ScoringBundle {
         return persistedCount;
     }
 
+    public long getLlmInputTokens() {
+        return llmInputTokens;
+    }
+
+    public long getLlmOutputTokens() {
+        return llmOutputTokens;
+    }
+
+    public long getLlmTotalTokens() {
+        return llmTotalTokens;
+    }
+
     public List<Map<String, Object>> rows() {
         return rows;
     }
@@ -75,5 +107,17 @@ public class ScoringBundle {
 
     public int persistedCount() {
         return persistedCount;
+    }
+
+    public long llmInputTokens() {
+        return llmInputTokens;
+    }
+
+    public long llmOutputTokens() {
+        return llmOutputTokens;
+    }
+
+    public long llmTotalTokens() {
+        return llmTotalTokens;
     }
 }

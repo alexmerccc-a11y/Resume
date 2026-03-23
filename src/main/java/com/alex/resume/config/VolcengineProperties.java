@@ -73,4 +73,5 @@ public class VolcengineProperties {
     public void setTimeoutSeconds(Integer timeoutSeconds) {
         this.timeoutSeconds = timeoutSeconds;
     }
+
 }

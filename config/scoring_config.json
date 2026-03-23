@@ -13,12 +13,12 @@
     {
       "name": "skills",
       "weight": 18,
-      "keywords": ["python", "java", "sql", "excel", "power bi", "tableau", "machine learning", "data analysis", "aws", "docker", "git"]
+      "keywords": ["python", "java", "sql", "mysql", "linux", "git", "postman", "jmeter", "requests", "selenium", "appium", "playwright", "ui automation", "api testing", "interface testing", "automation", "testng", "pytest", "ci/cd", "jenkins"]
     },
     {
       "name": "projects",
       "weight": 14,
-      "keywords": ["api", "dashboard", "automation", "etl", "web", "system", "deployment", "model"]
+      "keywords": ["api", "automation", "web", "system", "deployment", "performance testing", "stress testing", "functional testing", "interface testing", "ui automation", "test framework", "bug", "defect", "regression"]
     },
     {
       "name": "certifications",

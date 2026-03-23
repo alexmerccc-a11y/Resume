@@ -545,7 +545,7 @@ public class SchoolRankingService {
         for (String[] item : RANKING_DATA) {
             parsed.put(item[0], Integer.valueOf(item[1]));
         }
-        log.info("?????????????schoolCount={}", parsed.size());
+        log.info("内置高校排名加载完成，schoolCount={}", parsed.size());
         return Collections.unmodifiableMap(parsed);
     }
 
@@ -554,8 +554,8 @@ public class SchoolRankingService {
             return "";
         }
         return schoolName
-                .replace('?', '(')
-                .replace('?', ')')
+                .replace('（', '(')
+                .replace('）', ')')
                 .replaceAll("\\s+", "")
                 .trim();
     }

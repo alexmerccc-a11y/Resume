@@ -18,7 +18,7 @@ public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
-    @ExceptionHandler({IllegalArgumentException.class, IOException.class, MethodArgumentNotValidException.class})
+    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class, IOException.class, MethodArgumentNotValidException.class})
     public ResponseEntity<ApiResponse<Void>> handleBadRequest(Exception ex) {
         log.warn("请求处理失败（客户端错误），message={}", ex.getMessage(), ex);
         return ResponseEntity.badRequest().body(ApiResponse.fail(ex.getMessage()));
