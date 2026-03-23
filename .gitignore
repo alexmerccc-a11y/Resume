@@ -22,3 +22,5 @@ run-local-private.ps1
 *.class
 TempPdfProbe.java
 temp-test-resume.pdf
+/*.pdf
+tmp-verify/
