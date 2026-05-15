@@ -17,8 +17,8 @@ backend.err
 .vscode/
 hs_err_pid*.log
 split-repos/
-run-local-private.bat
-run-local-private.ps1
+scripts/run-local-private.bat
+scripts/run-local-private.ps1
 *.class
 TempPdfProbe.java
 temp-test-resume.pdf

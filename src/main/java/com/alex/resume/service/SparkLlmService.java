@@ -40,6 +40,16 @@ import java.util.Map;
 @Service
 public class SparkLlmService {
 
+    /*
+     * Unified LLM gateway.
+     *
+     * Two modes are used by the scoring pipeline:
+     * 1. evaluateResume: text-in, structured scoring result out
+     * 2. evaluateResumePdf: PDF-in, structured extraction result out
+     *
+     * ResumeScoringService decides which mode to call.
+     */
+
     private static final Logger log = LoggerFactory.getLogger(SparkLlmService.class);
     private static final String PROVIDER_SPARK = "spark";
     private static final String PROVIDER_VOLCENGINE = "volcengine";
@@ -73,6 +83,7 @@ public class SparkLlmService {
     }
 
     public LlmEvaluation evaluateResume(String resumeText, String jdText, double ruleTotalScore) {
+        // Text-mode LLM call used after PDFBox extracts usable resume text.
         String provider = resolveProvider();
         if (!isConfigured()) {
             log.warn("跳过大模型评分：未配置鉴权信息。provider={}, model={}, endpoint={}",
@@ -83,7 +94,7 @@ public class SparkLlmService {
         long startMillis = System.currentTimeMillis();
         HttpURLConnection connection = null;
         try {
-            String prompt = buildPrompt(resumeText, jdText, ruleTotalScore);
+            String prompt = buildPromptV2(resumeText, jdText, ruleTotalScore);
             String requestBody = buildRequestBody(provider, prompt);
             log.info("开始调用大模型。provider={}, model={}, endpoint={}, ruleScore={}, resumeLength={}, jdLength={}, promptLength={}",
                     provider,
@@ -140,6 +151,8 @@ public class SparkLlmService {
     }
 
     public LlmEvaluation evaluateResumePdf(byte[] pdfBytes, String fileName, String jdText) {
+        // PDF-mode LLM call used only as a fallback for scanned/image PDFs
+        // or when PDFBox cannot extract enough text.
         String provider = resolveProvider();
         if (!PROVIDER_VOLCENGINE.equals(provider)) {
             return unavailable(provider, "当前仅火山引擎支持 PDF 文件直读理解。");
@@ -220,6 +233,7 @@ public class SparkLlmService {
     }
 
     public Map<String, Object> probeResponsesText(String prompt) {
+        // Debug endpoint helper: validate whether the configured Responses API works for plain text.
         String provider = resolveProvider();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("success", Boolean.FALSE);
@@ -267,7 +281,7 @@ public class SparkLlmService {
             request.setModel(getActiveModel());
             request.setInput(input);
             request.setMaxOutputTokens(Long.valueOf(256));
-            request.setTemperature(Double.valueOf(0.1));
+            request.setTemperature(Double.valueOf(0.0));
             request.setStore(Boolean.FALSE);
 
             log.info("开始执行 Responses 文本探针。provider={}, model={}, baseUrl={}",
@@ -306,6 +320,7 @@ public class SparkLlmService {
     }
 
     public Map<String, Object> probeResponsesPdf(byte[] pdfBytes, String fileName) {
+        // Debug endpoint helper: validate whether the configured model can read PDF files directly.
         LlmEvaluation evaluation = evaluateResumePdf(pdfBytes, fileName, "");
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("provider", resolveProvider());
@@ -379,7 +394,7 @@ public class SparkLlmService {
         Double temperature = PROVIDER_VOLCENGINE.equals(resolveProvider())
                 ? volcengineProperties.getTemperature()
                 : sparkProperties.getTemperature();
-        return safeDouble(temperature, 0.1D);
+        return safeDouble(temperature, 0.0D);
     }
 
     private String resolveAuthorizationCredential(String provider) {
@@ -497,6 +512,7 @@ public class SparkLlmService {
             builder.append("岗位 JD：").append(clippedJd).append(" ");
         }
         builder.append("请重点提取姓名、联系方式、学历、学校、工作经历、项目经历、技能、风险和筛选建议。");
+        builder.append(" candidate_name 蹇呴』鏄€欓€変汉鐪熷疄濮撳悕锛岄€氬父涓?2-4 涓眽瀛楁垨瀹屾暣鑻辨枃濮撳悕锛涗笉瑕佹妸鎬у埆銆佹皯鏃忋€佹眽鏃忋€佸熀鏈俊鎭€佹妧鑳界壒闀裤€佽祫鏍艰瘉涔︺€侀」鐩粡鍘嗙瓑鏍忕洰鏍囬褰撴垚濮撳悕锛涘鏋滄棤娉曠‘瀹氾紝杩斿洖绌哄瓧绗︿覆銆?");
         return builder.toString();
     }
 
@@ -506,7 +522,7 @@ public class SparkLlmService {
         fileItem.setFileData("data:application/pdf;base64," + Base64.getEncoder().encodeToString(pdfBytes));
 
         InputContentItemText textItem = new InputContentItemText();
-        textItem.setText(buildPdfAnalysisPrompt(jdText));
+        textItem.setText(buildPdfAnalysisPromptV2(jdText));
 
         List<InputContentItem> contentItems = new ArrayList<InputContentItem>();
         contentItems.add(fileItem);
@@ -529,9 +545,105 @@ public class SparkLlmService {
         request.setModel(getActiveModel());
         request.setInput(input);
         request.setMaxOutputTokens(Long.valueOf(getActiveMaxTokens()));
-        request.setTemperature(Double.valueOf(Math.min(getActiveTemperature(), 0.3D)));
+        request.setTemperature(Double.valueOf(0.0D));
         request.setStore(Boolean.FALSE);
         return request;
+    }
+
+    private String buildPromptV2(String resumeText, String jdText, double referenceScore) {
+        String clippedResume = clipText(resumeText, 12000);
+        String clippedJd = clipText(jdText, 3000);
+        StringBuilder builder = new StringBuilder();
+        builder.append("You are a senior resume screening analyst.\n");
+        builder.append("Read the resume text and the job description, then return strict JSON only.\n");
+        builder.append("Do not output markdown, explanations, or code fences.\n");
+        builder.append("All human-readable string fields must be in Simplified Chinese.\n");
+        builder.append("Use this schema:\n");
+        builder.append("{\n");
+        builder.append("  \"semantic_score\": 0-100,\n");
+        builder.append("  \"dimension_scores\": {\n");
+        builder.append("    \"education\": 0-100,\n");
+        builder.append("    \"experience\": 0-100,\n");
+        builder.append("    \"skills\": 0-100,\n");
+        builder.append("    \"projects\": 0-100,\n");
+        builder.append("    \"certifications\": 0-100,\n");
+        builder.append("    \"achievements\": 0-100,\n");
+        builder.append("    \"completeness\": 0-100,\n");
+        builder.append("    \"job_match\": 0-100\n");
+        builder.append("  },\n");
+        builder.append("  \"summary\": \"一句整体评价\",\n");
+        builder.append("  \"fit_summary\": \"一句岗位匹配结论\",\n");
+        builder.append("  \"strengths\": [\"优势1\", \"优势2\"],\n");
+        builder.append("  \"risks\": [\"风险1\", \"风险2\"],\n");
+        builder.append("  \"suggestions\": [\"建议1\", \"建议2\"],\n");
+        builder.append("  \"interviewer_focus\": [\"面试关注点1\", \"面试关注点2\"],\n");
+        builder.append("  \"interview_questions\": [\"追问问题1\", \"追问问题2\"],\n");
+        builder.append("  \"recommendation\": \"优先约面/建议约面/进入备选/暂不推进\",\n");
+        builder.append("  \"reasoning\": \"给出结论的核心原因\"\n");
+        builder.append("}\n\n");
+        builder.append("Reference score from previous stage: ")
+                .append(String.format(Locale.ROOT, "%.2f", referenceScore))
+                .append("\n");
+        builder.append("Job description:\n").append(clippedJd).append("\n\n");
+        builder.append("Resume text:\n").append(clippedResume);
+        return builder.toString();
+    }
+
+    private String buildPdfAnalysisPromptV2(String jdText) {
+        String clippedJd = clipText(jdText, 1200);
+        StringBuilder builder = new StringBuilder();
+        builder.append("Read the uploaded PDF resume and return strict JSON only.\n");
+        builder.append("Do not output markdown, explanations, or code fences.\n");
+        builder.append("All human-readable string fields must be in Simplified Chinese.\n");
+        builder.append("If a field cannot be confirmed, return an empty string or 0.\n");
+        builder.append("Keep output concise to avoid truncation: each section <= 220 Chinese characters, ");
+        builder.append("extracted_text <= 1000 Chinese characters, each list <= 3 items.\n");
+        builder.append("candidate_name must be the real person name only, usually 2-4 Chinese characters. ");
+        builder.append("Do not use labels, section titles, provinces, cities, genders, ethnic groups, schools, or skills as the name.\n");
+        builder.append("JSON schema: ");
+        builder.append("{");
+        builder.append("\"candidate_name\":\"\",");
+        builder.append("\"phone\":\"\",");
+        builder.append("\"email\":\"\",");
+        builder.append("\"education_degree\":\"大专/学士/硕士/博士/\",");
+        builder.append("\"school_name\":\"\",");
+        builder.append("\"school_level\":\"双一流/985/211/普通院校\",");
+        builder.append("\"work_years\":0,");
+        builder.append("\"sections\":{");
+        builder.append("\"education\":\"\",");
+        builder.append("\"experience\":\"\",");
+        builder.append("\"projects\":\"\",");
+        builder.append("\"skills\":\"\",");
+        builder.append("\"certifications\":\"\",");
+        builder.append("\"achievements\":\"\"");
+        builder.append("},");
+        builder.append("\"extracted_text\":\"\",");
+        builder.append("\"semantic_score\":0,");
+        builder.append("\"dimension_scores\":{");
+        builder.append("\"education\":0,");
+        builder.append("\"experience\":0,");
+        builder.append("\"skills\":0,");
+        builder.append("\"projects\":0,");
+        builder.append("\"certifications\":0,");
+        builder.append("\"achievements\":0,");
+        builder.append("\"completeness\":0,");
+        builder.append("\"job_match\":0");
+        builder.append("},");
+        builder.append("\"summary\":\"\",");
+        builder.append("\"fit_summary\":\"\",");
+        builder.append("\"strengths\":[\"\"],");
+        builder.append("\"risks\":[\"\"],");
+        builder.append("\"suggestions\":[\"\"],");
+        builder.append("\"interviewer_focus\":[\"\"],");
+        builder.append("\"interview_questions\":[\"\"],");
+        builder.append("\"recommendation\":\"优先约面/建议约面/进入备选/暂不推进\",");
+        builder.append("\"reasoning\":\"\"");
+        builder.append("}. ");
+        if (StringUtils.hasText(clippedJd)) {
+            builder.append("Reference job description: ").append(clippedJd).append(" ");
+        }
+        builder.append("Focus on extracting identity, education, experience, projects, skills, and contact information from the resume.");
+        return builder.toString();
     }
 
     private String buildRequestBody(String provider, String prompt) throws IOException {

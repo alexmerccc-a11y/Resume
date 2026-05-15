@@ -40,6 +40,8 @@ import java.util.Map;
 @RequestMapping("/api")
 public class ResumeApiController {
 
+    // Main web entry for resume scoring, list/detail query and config maintenance.
+
     private static final Logger log = LoggerFactory.getLogger(ResumeApiController.class);
 
     private final ResumeScoringService resumeScoringService;
@@ -119,6 +121,8 @@ public class ResumeApiController {
             @RequestParam("jdPresetId") Long jdPresetId,
             @RequestParam(value = "resumeFiles") List<MultipartFile> resumeFiles
     ) throws IOException {
+        // Upload-and-score endpoint.
+        // One request binds many resumes to one JD preset owned by the current interviewer.
         AuthenticatedUser user = AuthContext.requireCurrentUser();
         JobJdPresetDO jdPreset = jobJdPresetService.requireOwnedPreset(user.id(), jdPresetId);
         log.info("收到简历评分请求，userId={}, jdPresetId={}, uploadCount={}",

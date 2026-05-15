@@ -1,0 +1,20 @@
+- generic [ref=e4]:
+  - paragraph [ref=e5]: Resume Screening Console
+  - heading "面试官登录" [level=1] [ref=e6]
+  - paragraph [ref=e7]: 登录后只会看到你自己的简历评分数据，并可维护自己的岗位 JD 预设。
+  - generic [ref=e8]:
+    - button "登录" [ref=e9] [cursor=pointer]
+    - button "注册" [ref=e10] [cursor=pointer]
+  - generic [ref=e11]:
+    - generic [ref=e12]: 用户名
+    - textbox "用户名" [ref=e13]:
+      - /placeholder: 请输入用户名
+  - generic [ref=e14]:
+    - generic [ref=e15]: 密码
+    - textbox "密码" [ref=e16]:
+      - /placeholder: 请输入密码
+  - button "登录" [ref=e17] [cursor=pointer]
+  - generic [ref=e18]:
+    - paragraph [ref=e19]: 默认演示账号：
+    - paragraph [ref=e20]: "`interviewer1 / 123456`"
+    - paragraph [ref=e21]: "`interviewer2 / 123456`"

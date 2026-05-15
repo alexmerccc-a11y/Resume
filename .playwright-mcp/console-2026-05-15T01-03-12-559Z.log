@@ -1,0 +1,3 @@
+[   42664ms] [WARNING] [Vue Router warn]: No match found for location with path "/index.html" @ http://127.0.0.1:8888/node_modules/.vite/deps/vue-router.js?v=14f9a912:206
+[   42704ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:8888/login:0
+[   42712ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:8888/favicon.ico:0

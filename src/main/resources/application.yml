@@ -41,7 +41,7 @@ spark:
   api-key: ${SPARK_API_KEY:}
   api-secret: ${SPARK_API_SECRET:}
   api-password: ${SPARK_API_PASSWORD:}
-  temperature: ${SPARK_TEMPERATURE:0.1}
+  temperature: ${SPARK_TEMPERATURE:0}
   max-tokens: ${SPARK_MAX_TOKENS:4096}
   timeout-seconds: ${SPARK_TIMEOUT_SECONDS:60}
 
@@ -49,7 +49,7 @@ volcengine:
   endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
   model: doubao-seed-2-0-mini-260215
   api-key: e6e42483-7397-4a94-9a8f-82392c2ff0fc
-  temperature: 0.1
+  temperature: 0
   max-tokens: 4096
   timeout-seconds: 60
 

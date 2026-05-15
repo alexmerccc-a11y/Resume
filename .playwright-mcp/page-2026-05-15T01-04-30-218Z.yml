@@ -1,0 +1,202 @@
+- generic [ref=e22]:
+  - banner [ref=e23]:
+    - generic [ref=e24]:
+      - paragraph [ref=e25]: Resume Screening Console
+      - heading "简历筛选台" [level=1] [ref=e26]
+      - paragraph [ref=e27]: 当前面试官只能查看自己的数据。你可以先维护岗位 JD，再批量上传简历、批量打分，并按岗位、日期和分数做清理。
+    - generic [ref=e28]:
+      - generic [ref=e29]: 面试官A
+      - button "刷新列表" [ref=e30] [cursor=pointer]
+      - button "退出登录" [ref=e31] [cursor=pointer]
+  - button "岗位 JD 预设管理 展开" [ref=e33] [cursor=pointer]:
+    - generic [ref=e34]:
+      - paragraph [ref=e35]: 岗位 JD
+      - heading "预设管理" [level=2] [ref=e36]
+    - generic [ref=e37]: 展开
+  - generic [ref=e38]:
+    - button "上传与评分 批量上传简历 收起" [ref=e39] [cursor=pointer]:
+      - generic [ref=e40]:
+        - paragraph [ref=e41]: 上传与评分
+        - heading "批量上传简历" [level=2] [ref=e42]
+      - generic [ref=e43]: 收起
+    - generic [ref=e44]:
+      - generic [ref=e45]:
+        - generic [ref=e46]:
+          - generic [ref=e47]: 当前岗位 JD
+          - combobox "当前岗位 JD" [ref=e48]:
+            - option "请选择岗位 JD"
+            - option "JAVA后端开发" [selected]
+            - option "JAVA开发"
+            - option "测试工程师"
+            - option "前端开发工程师"
+        - generic [ref=e49]:
+          - generic [ref=e50]: 上传 PDF 简历
+          - button "上传 PDF 简历" [ref=e51]
+      - generic [ref=e52]:
+        - strong [ref=e53]: 当前 JD 摘要：
+        - text: Java开发
+      - generic [ref=e54]:
+        - generic [ref=e55]: 未选择 PDF 简历
+        - generic [ref=e56]:
+          - button "清空文件" [ref=e57] [cursor=pointer]
+          - button "上传并评分" [ref=e58] [cursor=pointer]
+  - generic [ref=e59]:
+    - button "筛选条件 分页查询结果 收起" [ref=e60] [cursor=pointer]:
+      - generic [ref=e61]:
+        - paragraph [ref=e62]: 筛选条件
+        - heading "分页查询结果" [level=2] [ref=e63]
+      - generic [ref=e64]: 收起
+    - generic [ref=e65]:
+      - generic [ref=e66]:
+        - generic [ref=e67]:
+          - generic [ref=e68]: 按岗位 JD 筛选
+          - combobox "按岗位 JD 筛选" [ref=e69]:
+            - option "全部岗位 JD" [selected]
+            - option "JAVA后端开发"
+            - option "JAVA开发"
+            - option "测试工程师"
+            - option "前端开发工程师"
+        - generic [ref=e70]:
+          - generic [ref=e71]: 按上传日期筛选
+          - textbox "按上传日期筛选" [ref=e72]
+        - generic [ref=e73]:
+          - generic [ref=e74]: 删除低于多少分
+          - spinbutton "删除低于多少分" [ref=e75]
+      - generic [ref=e76]:
+        - button "查询" [ref=e77] [cursor=pointer]
+        - button "重置" [ref=e78] [cursor=pointer]
+        - button "一键删除低分简历" [ref=e79] [cursor=pointer]
+  - generic [ref=e80]:
+    - button "结果列表 分页查询结果 收起" [ref=e81] [cursor=pointer]:
+      - generic [ref=e82]:
+        - paragraph [ref=e83]: 结果列表
+        - heading "分页查询结果" [level=2] [ref=e84]
+      - generic [ref=e85]: 收起
+    - generic [ref=e86]:
+      - generic [ref=e88]: 共 6 份简历，当前第 1 / 1 页。
+      - table [ref=e90]:
+        - rowgroup [ref=e91]:
+          - row "简历文件名 姓名 联系方式 岗位 JD 上传时间 综合得分 筛选结论 风险等级 工作年限 操作" [ref=e92]:
+            - columnheader "简历文件名" [ref=e93]
+            - columnheader "姓名" [ref=e94]
+            - columnheader "联系方式" [ref=e95]
+            - columnheader "岗位 JD" [ref=e96]
+            - columnheader "上传时间" [ref=e97]
+            - columnheader "综合得分" [ref=e98]
+            - columnheader "筛选结论" [ref=e99]
+            - columnheader "风险等级" [ref=e100]
+            - columnheader "工作年限" [ref=e101]
+            - columnheader "操作" [ref=e102]
+        - rowgroup [ref=e103]:
+          - row "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf 王伟飞 硕士 / 上海电力大学 / 软科 186 名 15738238196 15738238196@163.com JAVA开发 2026-05-07 10:56 84.10 进入备选 中 未识别 详情 删除" [ref=e104]:
+            - cell "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf" [ref=e105]
+            - cell "王伟飞 硕士 / 上海电力大学 / 软科 186 名" [ref=e106]:
+              - strong [ref=e107]: 王伟飞
+              - generic [ref=e108]: 硕士 / 上海电力大学 / 软科 186 名
+            - cell "15738238196 15738238196@163.com" [ref=e109]:
+              - generic [ref=e110]: "15738238196"
+              - generic [ref=e111]: 15738238196@163.com
+            - cell "JAVA开发" [ref=e112]
+            - cell "2026-05-07 10:56" [ref=e113]
+            - cell "84.10" [ref=e114]
+            - cell "进入备选" [ref=e115]
+            - cell "中" [ref=e116]
+            - cell "未识别" [ref=e117]
+            - cell "详情 删除" [ref=e118]:
+              - generic [ref=e119]:
+                - button "详情" [ref=e120] [cursor=pointer]
+                - button "删除" [ref=e121] [cursor=pointer]
+          - row "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf 王伟飞 硕士 / 上海电力大学 / 软科 186 名 15738238196 15738238196@163.com JAVA后端开发工程师 2026-05-07 09:06 68.25 进入备选 低 未识别 详情 删除" [ref=e122]:
+            - cell "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf" [ref=e123]
+            - cell "王伟飞 硕士 / 上海电力大学 / 软科 186 名" [ref=e124]:
+              - strong [ref=e125]: 王伟飞
+              - generic [ref=e126]: 硕士 / 上海电力大学 / 软科 186 名
+            - cell "15738238196 15738238196@163.com" [ref=e127]:
+              - generic [ref=e128]: "15738238196"
+              - generic [ref=e129]: 15738238196@163.com
+            - cell "JAVA后端开发工程师" [ref=e130]
+            - cell "2026-05-07 09:06" [ref=e131]
+            - cell "68.25" [ref=e132]
+            - cell "进入备选" [ref=e133]
+            - cell "低" [ref=e134]
+            - cell "未识别" [ref=e135]
+            - cell "详情 删除" [ref=e136]:
+              - generic [ref=e137]:
+                - button "详情" [ref=e138] [cursor=pointer]
+                - button "删除" [ref=e139] [cursor=pointer]
+          - row "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf 王伟飞 硕士 / 上海电力大学 / 软科 186 名 15738238196 15738238196@163.com JAVA后端开发工程师 2026-05-07 09:04 72.88 进入备选 低 未识别 详情 删除" [ref=e140]:
+            - cell "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf" [ref=e141]
+            - cell "王伟飞 硕士 / 上海电力大学 / 软科 186 名" [ref=e142]:
+              - strong [ref=e143]: 王伟飞
+              - generic [ref=e144]: 硕士 / 上海电力大学 / 软科 186 名
+            - cell "15738238196 15738238196@163.com" [ref=e145]:
+              - generic [ref=e146]: "15738238196"
+              - generic [ref=e147]: 15738238196@163.com
+            - cell "JAVA后端开发工程师" [ref=e148]
+            - cell "2026-05-07 09:04" [ref=e149]
+            - cell "72.88" [ref=e150]
+            - cell "进入备选" [ref=e151]
+            - cell "低" [ref=e152]
+            - cell "未识别" [ref=e153]
+            - cell "详情 删除" [ref=e154]:
+              - generic [ref=e155]:
+                - button "详情" [ref=e156] [cursor=pointer]
+                - button "删除" [ref=e157] [cursor=pointer]
+          - row "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf 王伟飞 硕士 / 上海电力大学 / 软科 186 名 15738238196 15738238196@163.com JAVA后端开发工程师 2026-05-06 15:00 77.18 进入备选 低 未识别 详情 删除" [ref=e158]:
+            - cell "【后台开发工程师_嘉兴 10-15K】王飞 3年.pdf" [ref=e159]
+            - cell "王伟飞 硕士 / 上海电力大学 / 软科 186 名" [ref=e160]:
+              - strong [ref=e161]: 王伟飞
+              - generic [ref=e162]: 硕士 / 上海电力大学 / 软科 186 名
+            - cell "15738238196 15738238196@163.com" [ref=e163]:
+              - generic [ref=e164]: "15738238196"
+              - generic [ref=e165]: 15738238196@163.com
+            - cell "JAVA后端开发工程师" [ref=e166]
+            - cell "2026-05-06 15:00" [ref=e167]
+            - cell "77.18" [ref=e168]
+            - cell "进入备选" [ref=e169]
+            - cell "低" [ref=e170]
+            - cell "未识别" [ref=e171]
+            - cell "详情 删除" [ref=e172]:
+              - generic [ref=e173]:
+                - button "详情" [ref=e174] [cursor=pointer]
+                - button "删除" [ref=e175] [cursor=pointer]
+          - row "【后台开发工程师_嘉兴 10-15K】胡旭 1年.pdf 胡旭 学士 / 就读南京中医药大学 18106153724 hx250817@outlook.com JAVA后端开发工程师 2026-05-06 14:00 72.77 进入备选 低 未识别 详情 删除" [ref=e176]:
+            - cell "【后台开发工程师_嘉兴 10-15K】胡旭 1年.pdf" [ref=e177]
+            - cell "胡旭 学士 / 就读南京中医药大学" [ref=e178]:
+              - strong [ref=e179]: 胡旭
+              - generic [ref=e180]: 学士 / 就读南京中医药大学
+            - cell "18106153724 hx250817@outlook.com" [ref=e181]:
+              - generic [ref=e182]: "18106153724"
+              - generic [ref=e183]: hx250817@outlook.com
+            - cell "JAVA后端开发工程师" [ref=e184]
+            - cell "2026-05-06 14:00" [ref=e185]
+            - cell "72.77" [ref=e186]
+            - cell "进入备选" [ref=e187]
+            - cell "低" [ref=e188]
+            - cell "未识别" [ref=e189]
+            - cell "详情 删除" [ref=e190]:
+              - generic [ref=e191]:
+                - button "详情" [ref=e192] [cursor=pointer]
+                - button "删除" [ref=e193] [cursor=pointer]
+          - row "【后台开发工程师_嘉兴 10-15K】杨锦涵 3年.pdf 杨锦涵 学士 / 西南石油大学 / 软科 122 名 18784159160 3221578724@qq.com JAVA后端开发工程师 2026-05-06 14:00 72.38 进入备选 低 3.1 年 详情 删除" [ref=e194]:
+            - cell "【后台开发工程师_嘉兴 10-15K】杨锦涵 3年.pdf" [ref=e195]
+            - cell "杨锦涵 学士 / 西南石油大学 / 软科 122 名" [ref=e196]:
+              - strong [ref=e197]: 杨锦涵
+              - generic [ref=e198]: 学士 / 西南石油大学 / 软科 122 名
+            - cell "18784159160 3221578724@qq.com" [ref=e199]:
+              - generic [ref=e200]: "18784159160"
+              - generic [ref=e201]: 3221578724@qq.com
+            - cell "JAVA后端开发工程师" [ref=e202]
+            - cell "2026-05-06 14:00" [ref=e203]
+            - cell "72.38" [ref=e204]
+            - cell "进入备选" [ref=e205]
+            - cell "低" [ref=e206]
+            - cell "3.1 年" [ref=e207]
+            - cell "详情 删除" [ref=e208]:
+              - generic [ref=e209]:
+                - button "详情" [ref=e210] [cursor=pointer]
+                - button "删除" [ref=e211] [cursor=pointer]
+      - generic [ref=e212]:
+        - button "上一页" [disabled] [ref=e213]
+        - button "1" [ref=e214] [cursor=pointer]
+        - button "下一页" [disabled] [ref=e215]

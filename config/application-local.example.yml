@@ -14,7 +14,7 @@ volcengine:
   endpoint: ${VOLCENGINE_ENDPOINT:https://ark.cn-beijing.volces.com/api/v3/chat/completions}
   model: ${VOLCENGINE_MODEL:doubao-seed-2-0-lite-260215}
   api-key: ${VOLCENGINE_API_KEY:}
-  temperature: ${VOLCENGINE_TEMPERATURE:0.1}
+  temperature: ${VOLCENGINE_TEMPERATURE:0}
   max-tokens: ${VOLCENGINE_MAX_TOKENS:16384}
   timeout-seconds: ${VOLCENGINE_TIMEOUT_SECONDS:60}
 

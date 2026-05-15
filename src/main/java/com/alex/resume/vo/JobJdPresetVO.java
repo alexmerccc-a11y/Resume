@@ -1,5 +1,7 @@
 package com.alex.resume.vo;
 
+import com.alex.resume.model.JobJdStructuredForm;
+
 import java.time.LocalDateTime;
 
 public class JobJdPresetVO {
@@ -7,6 +9,8 @@ public class JobJdPresetVO {
     private Long id;
     private String presetName;
     private String jdText;
+    private String inputMode;
+    private JobJdStructuredForm structuredForm;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -32,6 +36,22 @@ public class JobJdPresetVO {
 
     public void setJdText(String jdText) {
         this.jdText = jdText;
+    }
+
+    public String getInputMode() {
+        return inputMode;
+    }
+
+    public void setInputMode(String inputMode) {
+        this.inputMode = inputMode;
+    }
+
+    public JobJdStructuredForm getStructuredForm() {
+        return structuredForm;
+    }
+
+    public void setStructuredForm(JobJdStructuredForm structuredForm) {
+        this.structuredForm = structuredForm;
     }
 
     public LocalDateTime getCreatedAt() {

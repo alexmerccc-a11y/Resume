@@ -23,10 +23,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
 public class ResumeRecordService {
+
+    // Read/write service for persisted scoring results.
+    // ResumeScoringService focuses on analysis; this class focuses on storage and view shaping.
 
     private final SchoolRankingService schoolRankingService;
     private final ResumeRecordMapper resumeRecordMapper;
@@ -68,6 +72,8 @@ public class ResumeRecordService {
             Long jdPresetId,
             LocalDate uploadDate
     ) {
+        // List page query keeps the payload narrow on purpose.
+        // Heavy JSON fields are only loaded in getResumeDetail.
         int safePageSize = pageSize <= 0 ? 10 : Math.min(pageSize, 100);
         int safePageNum = Math.max(pageNum, 1);
 
@@ -110,8 +116,8 @@ public class ResumeRecordService {
             ResumeListItemVO item = new ResumeListItemVO();
             item.setResumeId(record.getId());
             item.setDisplayFileName(displayFileName(record));
-            item.setName(displayCandidateName(record.getCandidateName()));
-            item.setEducationDegree(blankToDefault(record.getEducationDegree(), "未识别学历"));
+            item.setName(resolveDisplayCandidateName(record.getCandidateName(), displayFileName(record)));
+            item.setEducationDegree(resolveDisplayEducationDegree(record));
             item.setSchoolName(blankToDefault(record.getSchoolName(), "未识别学校"));
             item.setSchoolLevel(blankToDefault(record.getSchoolLevel(), "普通院校"));
             item.setSchoolRank(schoolRankingService.findRank(record.getSchoolName()));
@@ -167,12 +173,13 @@ public class ResumeRecordService {
     }
 
     public ResumeDetailVO getResumeDetail(Long interviewerId, Long resumeId) {
+        // Detail query expands the stored JSON fragments into the shape the detail page expects.
         ResumeRecordDO record = requireOwnedResume(interviewerId, resumeId);
 
         ResumeDetailVO detail = new ResumeDetailVO();
         detail.setResumeId(record.getId());
-        detail.setName(displayCandidateName(record.getCandidateName()));
-        detail.setEducationDegree(blankToDefault(record.getEducationDegree(), "未识别学历"));
+        detail.setName(resolveDisplayCandidateName(record.getCandidateName(), displayFileName(record)));
+        detail.setEducationDegree(resolveDisplayEducationDegree(record));
         detail.setSchoolName(blankToDefault(record.getSchoolName(), "未识别学校"));
         detail.setSchoolLevel(blankToDefault(record.getSchoolLevel(), "普通院校"));
         detail.setSchoolRank(schoolRankingService.findRank(record.getSchoolName()));
@@ -221,6 +228,19 @@ public class ResumeRecordService {
             throw new IllegalArgumentException("未找到对应的简历记录，resumeId=" + resumeId);
         }
         return record;
+    }
+
+    private String resolveDisplayEducationDegree(ResumeRecordDO record) {
+        if (record == null) {
+            return "未识别学历";
+        }
+        if (StringUtils.hasText(record.getEducationDegree())) {
+            return record.getEducationDegree();
+        }
+        if (StringUtils.hasText(record.getSchoolName())) {
+            return "学士";
+        }
+        return "未识别学历";
     }
 
     private List<ResumeDimensionScoreVO> buildDimensionScores(Long resumeId) {
@@ -388,6 +408,154 @@ public class ResumeRecordService {
     private String displayCandidateName(String candidateName) {
         String normalized = normalizeText(candidateName);
         return StringUtils.hasText(normalized) ? normalized : "未识别姓名";
+    }
+
+    private String displayCandidateNameSafe(String candidateName) {
+        String normalized = normalizeText(candidateName);
+        if (!StringUtils.hasText(normalized)) {
+            return "未识别姓名";
+        }
+        normalized = normalized
+                .replaceFirst("^(?i)name\\s*[:：]?\\s*", "")
+                .replaceFirst("^姓名\\s*[:：]?\\s*", "")
+                .trim();
+        if (normalized.matches(".*(信息|意向|薪资|地址|企业|学院|大学|学校|专业|岗位|简历|求职|面议)$")) {
+            return "未识别姓名";
+        }
+        if (!normalized.matches("[A-Za-z\\u4e00-\\u9fff·\\s]{2,20}")) {
+            return "未识别姓名";
+        }
+        if (normalized.replace(" ", "").matches("[\\u4e00-\\u9fff·]{5,}")) {
+            return "未识别姓名";
+        }
+        return normalized;
+    }
+
+    private String displayCandidateNameSafe(String candidateName, String displayFileName) {
+        String resolved = displayCandidateNameSafe(candidateName);
+        if (!"未识别姓名".equals(resolved)) {
+            return resolved;
+        }
+        return inferCandidateNameFromFileName(displayFileName);
+    }
+
+    private String inferCandidateNameFromFileName(String displayFileName) {
+        if (!StringUtils.hasText(displayFileName)) {
+            return "未识别姓名";
+        }
+        String name = displayFileName;
+        int dotIndex = name.lastIndexOf('.');
+        if (dotIndex > 0) {
+            name = name.substring(0, dotIndex);
+        }
+        name = name.replaceAll("^【[^】]{1,80}】", "")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*年\\b", "")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*years?\\b", "")
+                .replaceAll("[_\\-]+", " ")
+                .trim();
+        if (!StringUtils.hasText(name)) {
+            return "未识别姓名";
+        }
+        if (!name.matches("[A-Za-z\\u4e00-\\u9fff·\\s]{2,20}")) {
+            return "未识别姓名";
+        }
+        if (name.replace(" ", "").matches("[\\u4e00-\\u9fff·]{5,}")) {
+            return "未识别姓名";
+        }
+        return name;
+    }
+
+    private String resolveDisplayCandidateName(String candidateName, String displayFileName) {
+        String normalized = sanitizeReadableCandidateName(candidateName);
+        if (isObviousNameNoise(normalized)) {
+            normalized = "";
+        }
+        if (looksLikeReadableCandidateName(normalized)) {
+            return normalized;
+        }
+        String inferred = inferReadableCandidateNameFromFileName(displayFileName);
+        if (isObviousNameNoise(inferred)) {
+            inferred = "";
+        }
+        if (looksLikeReadableCandidateName(inferred)) {
+            return inferred;
+        }
+        return "\u672a\u8bc6\u522b\u59d3\u540d";
+    }
+
+    private boolean isObviousNameNoise(String candidateName) {
+        if (!StringUtils.hasText(candidateName)) {
+            return false;
+        }
+        String compact = candidateName.replace(" ", "");
+        return "\u5e74\u9f84".equals(compact)
+                || "\u81ea\u6211\u8bc4\u4ef7".equals(compact)
+                || compact.matches(".*(\u7701|\u5e02|\u533a|\u53bf|\u5dde|\u65d7|\u76df)$")
+                || compact.matches(".*(\u7c4d\u8d2f|\u5c45\u4f4f\u5730|\u6240\u5728\u5730|\u73b0\u5c45\u5730)");
+    }
+
+    private String inferReadableCandidateNameFromFileName(String displayFileName) {
+        if (!StringUtils.hasText(displayFileName)) {
+            return "";
+        }
+        String name = displayFileName;
+        int dotIndex = name.lastIndexOf('.');
+        if (dotIndex > 0) {
+            name = name.substring(0, dotIndex);
+        }
+        return sanitizeReadableCandidateName(
+                name.replaceAll("^\\s*[【\\[].{1,80}?[】\\]]\\s*", "")
+                        .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*\u5e74\\b", "")
+                        .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*years?\\b", "")
+                        .replaceAll("(?i)resume|cv|version|final", "")
+                        .replaceAll("[_\\-]+", " ")
+                        .trim()
+        );
+    }
+
+    private String sanitizeReadableCandidateName(String candidateName) {
+        String normalized = normalizeText(candidateName);
+        if (!StringUtils.hasText(normalized)) {
+            return "";
+        }
+        return normalized
+                .replaceFirst("^(?i)name\\s*[:\uFF1A]?\\s*", "")
+                .replaceFirst("^\u59d3\u540d\\s*[:\uFF1A]?\\s*", "")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*\u5e74(?:\u4ee5\u5185|\u4ee5\u4e0a)?\\b", "")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*\u4e2a\\u6708(?:\u4ee5\u5185|\u4ee5\u4e0a)?\\b", "")
+                .replaceAll("\\b\\d+(?:\\.\\d+)?\\s*years?\\s*(?:or\\s*above|or\\s*below|\\+)?\\b", "")
+                .replaceAll("[/\\\\|]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private boolean looksLikeReadableCandidateName(String candidateName) {
+        if (!StringUtils.hasText(candidateName)) {
+            return false;
+        }
+        String compact = candidateName.replace(" ", "");
+        if (!candidateName.matches("[A-Za-z\\u4e00-\\u9fff\\u00b7\\s]{2,20}")) {
+            return false;
+        }
+        if (compact.toLowerCase(Locale.ROOT).matches("[a-z]{1,3}")) {
+            return false;
+        }
+        if (compact.matches(".*(\u6027\u522b|\u6c11\u65cf|\u6c49\u65cf|\u7537|\u5973|\u515a\u5458|\u56e2\u5458)$")) {
+            return false;
+        }
+        if (compact.matches(".*(性别|民族|汉族|男|女|党员|团员)$")) {
+            return false;
+        }
+        if (compact.matches("[\\u4e00-\\u9fff\\u00b7]{5,}")) {
+            return false;
+        }
+        if (compact.matches(".*(\u4fe1\u606f|\u610f\u5411|\u85aa\u8d44|\u5730\u5740|\u4f01\u4e1a|\u5b66\u9662|\u5927\u5b66|\u5b66\u6821|\u4e13\u4e1a|\u5c97\u4f4d|\u7b80\u5386|\u6c42\u804c|\u9762\u8bae)$")) {
+            return false;
+        }
+        if (compact.matches("(\u4e2a\u4eba\u6280\u80fd|\u6280\u80fd\u7279\u957f|\u8d44\u683c\u8bc1\u4e66|\u4ed3\u5e93|\u6838\u5fc3\u804c\u8d23|\u9879\u76ee\u4e00|\u9879\u76ee\u4e8c|\u9879\u76ee\u4e09)")) {
+            return false;
+        }
+        return !compact.matches("(\u57fa\u672c\u4fe1\u606f|\u6c42\u804c\u610f\u5411|\u671f\u671b\u85aa\u8d44|\u5730\u5740|\u5bf9\u63a5\u4f01\u4e1a|\u8d44\u683c\u8bc1\u4e66|\u6280\u80fd\u7279\u957f|\u804c\u4e1a\u6280\u80fd|\u4e2a\u4eba\u4fe1\u606f|\u6559\u80b2\u80cc\u666f|\u5de5\u4f5c\u7ecf\u5386|\u9879\u76ee\u7ecf\u5386|\u6027\u522b|\u6c11\u65cf|\u6c49\u65cf|\u6838\u5fc3\u804c\u8d23|\u9879\u76ee\u4e00|\u9879\u76ee\u4e8c|\u9879\u76ee\u4e09)");
     }
 
     private String blankToDefault(String value, String defaultValue) {
